@@ -56,28 +56,29 @@ void main() {
     await tester.pumpWidget(GrnApp(services: services, backgroundSync: false));
     await tester.pump();
 
-    expect(find.text('أوامر الشراء'), findsOneWidget);
+    expect(find.text('Purchase orders'), findsOneWidget);
     expect(find.text('PO-1'), findsOneWidget);
 
     await tester.tap(find.text('PO-1'));
     await tester.pumpAndSettle();
     expect(find.text('Rice'), findsOneWidget);
-    expect(find.text('متبقٍ 46'), findsOneWidget); // 50 on the server minus 4 saved on the phone
+    expect(find.text('46 left'), findsOneWidget); // 50 on the server minus 4 saved on the phone
 
     await tester.tap(find.text('Rice'));
     await tester.pumpAndSettle();
-    expect(find.text('صوّر تاريخ الانتهاء على الكرتونة'), findsOneWidget);
+    expect(find.text('Photograph the expiry date on the carton'), findsOneWidget);
+    expect(find.text('Photograph each carton separately.'), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('العمليات المرسلة'));
+    await tester.tap(find.byTooltip('Sent receipts'));
     await tester.pumpAndSettle();
-    expect(find.text('Rice · 4 كرتونة'), findsOneWidget);
-    expect(find.text('بانتظار المشرف'), findsOneWidget);
-    expect(find.textContaining('12 مايو 2027'), findsOneWidget);
+    expect(find.text('Rice · 4 cartons'), findsOneWidget);
+    expect(find.text('In review'), findsOneWidget);
+    expect(find.textContaining('12 May 2027'), findsOneWidget);
 
     // Stop the app's timers before the test ends.
     await tester.pumpWidget(const SizedBox());

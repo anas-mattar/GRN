@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>لتصوير تاريخ الانتهاء على الكراتين عند الاستلام.</string>
+	<string>To photograph the expiry date on each carton when receiving goods.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>لاختيار صورة كرتونة محفوظة عند الحاجة.</string>
+	<string>To choose a saved photo of a carton when needed.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>للاتصال بخادم الاستلام على شبكة المستودع.</string>
+	<string>To connect to the receiving server on the warehouse network.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- Allows http:// to the gateway by IP address or local name on the warehouse network.
@@ -20,7 +20,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>استلام البضائع</string>
+	<string>GRN Receiving</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

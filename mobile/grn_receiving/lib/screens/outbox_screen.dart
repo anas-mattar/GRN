@@ -15,7 +15,7 @@ class OutboxScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final sync = ServicesScope.of(context).sync;
     return Scaffold(
-      appBar: AppBar(title: const Text('العمليات المرسلة')),
+      appBar: AppBar(title: const Text('Sent receipts')),
       body: Column(
         children: [
           const SyncBanner(),
@@ -25,7 +25,7 @@ class OutboxScreen extends StatelessWidget {
               builder: (context, _) => RefreshIndicator(
                 onRefresh: () => sync.syncNow(refreshData: false),
                 child: sync.receipts.isEmpty
-                    ? ListView(children: const [SizedBox(height: 120), Center(child: Text('لا توجد عمليات بعد'))])
+                    ? ListView(children: const [SizedBox(height: 120), Center(child: Text('No receipts yet'))])
                     : ListView.separated(
                         itemCount: sync.receipts.length,
                         separatorBuilder: (_, _) => const Divider(height: 1),
@@ -61,11 +61,11 @@ class _ReceiptTile extends StatelessWidget {
             ? Image.file(photo, width: 56, height: 56, fit: BoxFit.cover, cacheWidth: 112)
             : const SizedBox(width: 56, height: 56, child: Icon(Icons.image_not_supported_outlined)),
       ),
-      title: Text('${r.itemName} · ${r.cartons} كرتونة'),
+      title: Text('${r.itemName} · ${cartons(r.cartons)}'),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${r.purchaseOrderNumber} · ${date != null ? formatDate(date) : 'بانتظار قراءة الخادم'}'),
+          Text('${r.purchaseOrderNumber} · ${date != null ? formatDate(date) : 'Waiting for server reading'}'),
           Text(formatTime(r.createdAt), style: Theme.of(context).textTheme.bodySmall),
           for (final issue in reviewIssues)
             Text('• ${issueLabels[issue.code] ?? issue.code}', style: TextStyle(color: Colors.orange.shade900)),

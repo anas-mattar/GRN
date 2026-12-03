@@ -67,10 +67,9 @@ class _GrnAppState extends State<GrnApp> {
     return ServicesScope(
       services: widget.services,
       child: MaterialApp(
-        title: 'استلام البضائع',
+        title: 'GRN Receiving',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(colorSchemeSeed: const Color(0xFF1F6F5C), useMaterial3: true),
-        builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
         home: widget.services.settings.isConfigured ? const HomeScreen() : const SettingsScreen(firstRun: true),
       ),
     );

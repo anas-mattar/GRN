@@ -26,10 +26,10 @@ class _HomeScreenState extends State<HomeScreen> {
         final data = sync.bootstrap;
         return Scaffold(
           appBar: AppBar(
-            title: const Text('أوامر الشراء'),
+            title: const Text('Purchase orders'),
             actions: [
               IconButton(
-                tooltip: 'العمليات المرسلة',
+                tooltip: 'Sent receipts',
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OutboxScreen())),
                 icon: Badge(
                   isLabelVisible: sync.pendingCount + sync.reviewCount > 0,
@@ -38,7 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               IconButton(
-                tooltip: 'الإعدادات',
+                tooltip: 'Settings',
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
                 icon: const Icon(Icons.settings_outlined),
               ),
@@ -52,7 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: TextField(
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
-                    hintText: 'بحث برقم أمر الشراء أو اسم المورد',
+                    hintText: 'Search by PO number or supplier',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -78,7 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
           Center(
             child: syncing
                 ? const CircularProgressIndicator()
-                : const Text('لا توجد بيانات بعد.\nاسحب للأسفل للمزامنة مع الخادم.', textAlign: TextAlign.center),
+                : const Text('No data yet.\nPull down to sync with the server.', textAlign: TextAlign.center),
           ),
         ],
       );
@@ -91,7 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }).toList();
 
     if (orders.isEmpty) {
-      return ListView(children: const [SizedBox(height: 120), Center(child: Text('لا توجد أوامر شراء مفتوحة'))]);
+      return ListView(children: const [SizedBox(height: 120), Center(child: Text('No open purchase orders'))]);
     }
 
     return ListView.separated(
@@ -104,9 +104,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final remaining = po.lines.fold<int>(0, (s, l) => s + l.remainingCartons);
         return ListTile(
           leading: const Icon(Icons.receipt_long_outlined),
-          title: Text(po.number, textDirection: TextDirection.ltr, textAlign: TextAlign.right),
-          subtitle: Text('${supplier?.name ?? po.supplierId} · ${po.lines.length} بند'),
-          trailing: Text('$remaining كرتونة متبقية'),
+          title: Text(po.number),
+          subtitle: Text('${supplier?.name ?? po.supplierId} · ${po.lines.length} ${po.lines.length == 1 ? 'line' : 'lines'}'),
+          trailing: Text('${cartons(remaining)} left'),
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PoScreen(purchaseOrderId: po.id))),
         );
       },
@@ -126,9 +126,9 @@ class SyncBanner extends StatelessWidget {
       builder: (context, _) {
         final color = sync.online ? Colors.green.shade50 : Colors.orange.shade50;
         final parts = <String>[
-          sync.online ? 'متصل' : 'غير متصل: العمل يُحفظ على الهاتف ويُرسل لاحقاً',
-          if (sync.pendingCount > 0) '${sync.pendingCount} بانتظار الإرسال',
-          if (sync.lastSyncAt != null) 'آخر مزامنة ${formatTime(sync.lastSyncAt!)}',
+          sync.online ? 'Online' : 'Offline: work is saved on the phone and sent later',
+          if (sync.pendingCount > 0) '${sync.pendingCount} waiting to send',
+          if (sync.lastSyncAt != null) 'Last sync ${formatTime(sync.lastSyncAt!)}',
         ];
         return Material(
           color: color,
@@ -139,7 +139,7 @@ class SyncBanner extends StatelessWidget {
                 : Icon(sync.online ? Icons.cloud_done_outlined : Icons.cloud_off_outlined),
             title: Text(parts.join(' · ')),
             trailing: IconButton(
-              tooltip: 'مزامنة الآن',
+              tooltip: 'Sync now',
               onPressed: sync.syncing ? null : sync.syncNow,
               icon: const Icon(Icons.sync),
             ),

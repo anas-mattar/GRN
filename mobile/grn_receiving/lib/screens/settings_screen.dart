@@ -45,13 +45,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await api.getBootstrapJson();
       _testOk = true;
-      _testResult = 'تم الاتصال بالخادم بنجاح';
+      _testResult = 'Connected to the server';
     } on OfflineException catch (e) {
       _testOk = false;
-      _testResult = 'تعذر الوصول إلى الخادم: ${e.message}';
+      _testResult = "Can't reach the server: ${e.message}";
     } on ApiException catch (e) {
       _testOk = false;
-      _testResult = 'الخادم رد بخطأ: $e';
+      _testResult = 'The server returned an error: $e';
     } finally {
       api.close();
       if (mounted) setState(() => _testing = false);
@@ -75,7 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('الإعدادات')),
+      appBar: AppBar(title: const Text('Settings')),
       body: Form(
         key: _form,
         child: ListView(
@@ -83,23 +83,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             TextFormField(
               controller: _server,
-              textDirection: TextDirection.ltr,
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(
-                labelText: 'عنوان الخادم',
-                helperText: 'مثال: http://192.168.1.10:5090',
+                labelText: 'Server address',
+                helperText: 'For example http://192.168.1.10:5090',
                 border: OutlineInputBorder(),
               ),
               validator: (v) {
                 final uri = Uri.tryParse(v?.trim() ?? '');
-                return uri == null || !uri.hasScheme || uri.host.isEmpty ? 'أدخل عنواناً كاملاً يبدأ بـ http:// أو https://' : null;
+                return uri == null || !uri.hasScheme || uri.host.isEmpty ? 'Enter a full address starting with http:// or https://' : null;
               },
             ),
             const SizedBox(height: 16),
             TextFormField(
               controller: _worker,
-              decoration: const InputDecoration(labelText: 'اسم العامل أو رقمه', border: OutlineInputBorder()),
-              validator: (v) => (v?.trim().isEmpty ?? true) ? 'مطلوب لتسجيل من استلم البضاعة' : null,
+              decoration: const InputDecoration(labelText: 'Your name or staff number', border: OutlineInputBorder()),
+              validator: (v) => (v?.trim().isEmpty ?? true) ? 'Needed to record who received the goods' : null,
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
@@ -107,7 +106,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: _testing
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.wifi_find),
-              label: const Text('اختبار الاتصال'),
+              label: const Text('Test connection'),
             ),
             if (_testResult != null)
               Padding(
@@ -115,7 +114,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Text(_testResult!, style: TextStyle(color: _testOk ? Colors.green.shade800 : Colors.red.shade800)),
               ),
             const SizedBox(height: 24),
-            FilledButton(onPressed: _save, child: const Text('حفظ')),
+            FilledButton(onPressed: _save, child: const Text('Save')),
           ],
         ),
       ),

@@ -3,19 +3,19 @@ import 'package:material_ui/material_ui.dart';
 import '../data/local_store.dart';
 import '../expiry/expiry_parser.dart';
 
-const _months = [
-  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
-];
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/// "12 مايو 2027": the month as a word, so day and month can never be confused on screen.
+/// "12 May 2027": the month as a word, so day and month can never be confused on screen.
 String formatDate(Ymd d, {DatePrecision precision = DatePrecision.day}) =>
     precision == DatePrecision.month ? '${_months[d.month - 1]} ${d.year}' : '${d.day} ${_months[d.month - 1]} ${d.year}';
 
 String formatTime(DateTime t) {
   final l = t.toLocal();
   String two(int v) => v.toString().padLeft(2, '0');
-  return '${l.year}/${two(l.month)}/${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
+  return '${two(l.day)} ${_months[l.month - 1]} ${two(l.hour)}:${two(l.minute)}';
 }
+
+String cartons(int n) => n == 1 ? '1 carton' : '$n cartons';
 
 class StatusLabel {
   const StatusLabel(this.text, this.color, this.icon);
@@ -25,29 +25,29 @@ class StatusLabel {
 }
 
 StatusLabel statusOf(LocalReceipt r) {
-  if (r.stage == UploadStage.failed) return const StatusLabel('فشل الإرسال', Colors.red, Icons.error_outline);
-  if (r.stage != UploadStage.submitted) return const StatusLabel('بانتظار الإرسال', Colors.grey, Icons.cloud_upload_outlined);
+  if (r.stage == UploadStage.failed) return const StatusLabel('Failed', Colors.red, Icons.error_outline);
+  if (r.stage != UploadStage.submitted) return const StatusLabel('Waiting to send', Colors.grey, Icons.cloud_upload_outlined);
   return switch (r.serverStatus) {
-    'Posted' => const StatusLabel('مُرحّل للمخزون', Colors.green, Icons.check_circle_outline),
-    'PendingReview' => const StatusLabel('بانتظار المشرف', Colors.orange, Icons.rate_review_outlined),
-    'Rejected' => const StatusLabel('مرفوض', Colors.red, Icons.cancel_outlined),
-    _ => const StatusLabel('قيد المعالجة', Colors.blue, Icons.hourglass_empty),
+    'Posted' => const StatusLabel('Posted', Colors.green, Icons.check_circle_outline),
+    'PendingReview' => const StatusLabel('In review', Colors.orange, Icons.rate_review_outlined),
+    'Rejected' => const StatusLabel('Rejected', Colors.red, Icons.cancel_outlined),
+    _ => const StatusLabel('Processing', Colors.blue, Icons.hourglass_empty),
   };
 }
 
 const issueLabels = {
-  'READING_MISMATCH': 'قراءة الهاتف تختلف عن قراءة الخادم',
-  'NO_EXPIRY_DATE': 'لم يُقرأ تاريخ الانتهاء',
-  'LOW_CONFIDENCE': 'القراءة غير مؤكدة',
-  'AMBIGUOUS_DATE_ORDER': 'اليوم والشهر قد يكونان مقلوبين',
-  'EXPIRED': 'المنتج منتهي الصلاحية',
-  'BEYOND_SHELF_LIFE': 'التاريخ أبعد من العمر الافتراضي للصنف',
-  'SHORT_SHELF_LIFE': 'الصلاحية المتبقية أقل من المسموح',
-  'BATCH_MISMATCH': 'التاريخ يختلف عن بقية الشحنة',
-  'INVENTORY_REJECTED': 'رفضه نظام المخزون',
-  'INVENTORY_ERROR': 'خطأ من نظام المخزون',
-  'PO_NOT_FOUND': 'أمر الشراء غير موجود',
-  'LINE_NOT_FOUND': 'البند غير موجود في أمر الشراء',
-  'DERIVED_FROM_MANUFACTURE': 'محسوب من تاريخ الإنتاج',
-  'SERVER_CHECK_UNAVAILABLE': 'اعتُمدت قراءة الهاتف وحدها',
+  'READING_MISMATCH': "Phone and server read different dates",
+  'NO_EXPIRY_DATE': 'No expiry date could be read',
+  'LOW_CONFIDENCE': 'Reading is uncertain',
+  'AMBIGUOUS_DATE_ORDER': 'Day and month may be swapped',
+  'EXPIRED': 'Product is expired',
+  'BEYOND_SHELF_LIFE': "Date is beyond the item's shelf life",
+  'SHORT_SHELF_LIFE': 'Remaining shelf life is too short',
+  'BATCH_MISMATCH': 'Date differs from the rest of the shipment',
+  'INVENTORY_REJECTED': 'Rejected by the inventory system',
+  'INVENTORY_ERROR': 'Inventory system error',
+  'PO_NOT_FOUND': 'Purchase order not found',
+  'LINE_NOT_FOUND': 'Line not found in the purchase order',
+  'DERIVED_FROM_MANUFACTURE': 'Calculated from the manufacture date',
+  'SERVER_CHECK_UNAVAILABLE': "Phone's reading used alone",
 };

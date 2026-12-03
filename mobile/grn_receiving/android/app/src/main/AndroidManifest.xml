@@ -4,7 +4,7 @@
     <!-- The camera is opened through the system camera app (image_picker), so no CAMERA permission is needed. -->
 
     <application
-        android:label="استلام البضائع"
+        android:label="GRN Receiving"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">

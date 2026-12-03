@@ -67,7 +67,6 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   bool _uploaded = false;
   bool _saving = false;
   ExpiryReading? _result;
-  int _cartons = 1;
   int _savedCount = 0;
 
   @override
@@ -153,7 +152,8 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     });
   }
 
-  Future<void> _confirm(PurchaseOrder po, PoLine line) async {
+  /// Saves this photo as one carton, then opens the camera for the next carton.
+  Future<void> _confirm(PurchaseOrder po, PoLine line, int remaining) async {
     final services = ServicesScope.of(context);
     final r = _result!;
     setState(() => _saving = true);
@@ -167,28 +167,32 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       purchaseOrderId: po.id,
       purchaseOrderNumber: po.number,
       lineId: line.lineId,
-      cartons: _cartons,
+      cartons: 1,
       capturedAt: _capturedAt!,
       createdAt: DateTime.now(),
       deviceText: r.deviceText,
       deviceExpiryDate: r.device.expiryDate,
       confirmedExpiryDate: r.date,
       confirmedSource: r.source,
-      lotNumber: _lot.text.trim().isEmpty ? null : _lot.text.trim(),
+      lotNumber: _lot.text.trim().isEmpty ? null : _lot.text.trim(), // kept for the next carton
       receivedBy: services.settings.workerName,
       stage: _uploaded ? UploadStage.receiptPending : UploadStage.scanPending,
     ));
     if (!mounted) return;
     setState(() {
       _saving = false;
-      _savedCount += _cartons;
+      _savedCount++;
       _scanId = null;
       _photoPath = null;
       _result = null;
-      _cartons = 1;
-      _lot.clear();
     });
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الحفظ. صوّر الكرتونة التالية أو ارجع.')));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('Carton $_savedCount saved'),
+        duration: const Duration(seconds: 2),
+      ));
+    if (remaining > 1) await _takePhoto();
   }
 
   @override
@@ -201,39 +205,36 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         final po = data?.purchaseOrder(widget.purchaseOrderId);
         final line = po?.lines.where((l) => l.lineId == widget.lineId).firstOrNull;
         if (po == null || line == null) {
-          return Scaffold(appBar: AppBar(), body: const Center(child: Text('البند لم يعد مفتوحاً')));
+          return Scaffold(appBar: AppBar(), body: const Center(child: Text('This line is no longer open.')));
         }
         final remaining = sync.remainingCartons(po, line);
-        if (_cartons > remaining && remaining > 0) _cartons = remaining;
 
         return Scaffold(
           appBar: AppBar(title: Text(line.itemName)),
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text('${po.number} · ${line.itemSku}', textDirection: TextDirection.ltr, textAlign: TextAlign.right),
+              Text('${po.number} · ${line.itemSku}'),
               const SizedBox(height: 4),
-              Text('متبقٍ $remaining كرتونة${_savedCount > 0 ? ' · حُفظ الآن $_savedCount' : ''}',
+              Text('${cartons(remaining)} left${_savedCount > 0 ? ' · $_savedCount saved now' : ''}',
                   style: Theme.of(context).textTheme.titleMedium),
+              const Text('Photograph each carton separately.'),
               const SizedBox(height: 16),
               if (_photoPath == null) _cameraButton(remaining) else _photo(),
               if (_reading) ...[
                 const SizedBox(height: 16),
                 const Center(child: CircularProgressIndicator()),
                 const SizedBox(height: 8),
-                const Center(child: Text('جاري قراءة التاريخ…')),
+                const Center(child: Text('Reading the date…')),
               ],
               if (_result != null) ...[
                 const SizedBox(height: 16),
                 _ReadingCard(reading: _result!),
                 const SizedBox(height: 16),
-                _cartonsField(remaining),
-                const SizedBox(height: 12),
                 TextField(
                   controller: _lot,
-                  textDirection: TextDirection.ltr,
                   decoration: const InputDecoration(
-                    labelText: 'رقم الدفعة (Lot) إن وُجد',
+                    labelText: 'Lot number (optional, kept for the next cartons)',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -245,16 +246,16 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                       child: OutlinedButton.icon(
                         onPressed: _saving ? null : _takePhoto,
                         icon: const Icon(Icons.camera_alt_outlined),
-                        label: const Text('إعادة التصوير'),
+                        label: const Text('Retake'),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       flex: 2,
                       child: FilledButton.icon(
-                        onPressed: _saving || remaining == 0 ? null : () => _confirm(po, line),
+                        onPressed: _saving || remaining == 0 ? null : () => _confirm(po, line, remaining),
                         icon: const Icon(Icons.check),
-                        label: Text(_result!.date == null ? 'إرسال للخادم ليقرأه' : 'تأكيد الاستلام'),
+                        label: Text(_result!.date == null ? 'Send for server reading' : 'Confirm carton'),
                       ),
                     ),
                   ],
@@ -272,31 +273,16 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         child: FilledButton.tonalIcon(
           onPressed: remaining == 0 ? null : _takePhoto,
           icon: const Icon(Icons.camera_alt, size: 40),
-          label: const Text('صوّر تاريخ الانتهاء على الكرتونة', textAlign: TextAlign.center),
+          label: Text(
+            _savedCount == 0 ? 'Photograph the expiry date on the carton' : 'Photograph the next carton',
+            textAlign: TextAlign.center,
+          ),
         ),
       );
 
   Widget _photo() => ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: Image.file(File(_photoPath!), height: 220, fit: BoxFit.cover),
-      );
-
-  Widget _cartonsField(int remaining) => Row(
-        children: [
-          const Expanded(child: Text('عدد الكراتين بهذا التاريخ')),
-          IconButton.outlined(
-            onPressed: _cartons > 1 ? () => setState(() => _cartons--) : null,
-            icon: const Icon(Icons.remove),
-          ),
-          SizedBox(
-            width: 56,
-            child: Text('$_cartons', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
-          ),
-          IconButton.outlined(
-            onPressed: _cartons < remaining ? () => setState(() => _cartons++) : null,
-            icon: const Icon(Icons.add),
-          ),
-        ],
       );
 }
 
@@ -315,8 +301,8 @@ class _ReadingCard extends StatelessWidget {
         color: Colors.orange.shade50,
         child: const ListTile(
           leading: Icon(Icons.help_outline, color: Colors.orange),
-          title: Text('لم يُقرأ التاريخ'),
-          subtitle: Text('أعد التصوير أقرب للتاريخ وبإضاءة جيدة. إذا تعذّر ذلك، أرسلها ليقرأها الخادم أو المشرف.'),
+          title: Text('Date not read'),
+          subtitle: Text('Retake closer to the date, in good light. If that fails, send it for the server or a supervisor to read.'),
         ),
       );
     }
@@ -328,19 +314,19 @@ class _ReadingCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('تاريخ الانتهاء', style: theme.textTheme.labelLarge),
+            Text('Expiry date', style: theme.textTheme.labelLarge),
             Text(formatDate(date, precision: reading.precision), style: theme.textTheme.headlineMedium),
-            Text(date.toString(), textDirection: TextDirection.ltr, style: theme.textTheme.bodySmall),
+            Text(date.toString(), style: theme.textTheme.bodySmall),
             const SizedBox(height: 8),
-            Text(reading.source == 'Server' ? 'قرأه الخادم' : 'قرأه الهاتف (دون اتصال)', style: theme.textTheme.bodySmall),
-            if (reading.derived) const Text('غير مطبوع: محسوب من تاريخ الإنتاج والعمر الافتراضي للصنف'),
+            Text(reading.source == 'Server' ? 'Read by the server' : 'Read by the phone (offline)', style: theme.textTheme.bodySmall),
+            if (reading.derived) const Text("Not printed: calculated from the manufacture date and the item's shelf life"),
             if (reading.needsAttention) ...[
               const SizedBox(height: 8),
               const Row(
                 children: [
                   Icon(Icons.warning_amber, color: Colors.orange),
                   SizedBox(width: 8),
-                  Expanded(child: Text('تأكد أن التاريخ مطابق للكرتونة، أو أعد التصوير. سيراجعه المشرف إن بقي الشك.')),
+                  Expanded(child: Text('Check that this matches the carton, or retake. A supervisor will review it if in doubt.')),
                 ],
               ),
             ],

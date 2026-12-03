@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services.dart';
+import '../ui/labels.dart';
 import 'home_screen.dart';
 import 'receive_screen.dart';
 
@@ -20,12 +21,12 @@ class PoScreen extends StatelessWidget {
         if (data == null || po == null) {
           return Scaffold(
             appBar: AppBar(),
-            body: const Center(child: Text('أمر الشراء لم يعد مفتوحاً')),
+            body: const Center(child: Text('This purchase order is no longer open.')),
           );
         }
         final supplier = data.supplier(po.supplierId);
         return Scaffold(
-          appBar: AppBar(title: Text(po.number, textDirection: TextDirection.ltr)),
+          appBar: AppBar(title: Text(po.number)),
           body: Column(
             children: [
               const SyncBanner(),
@@ -33,7 +34,7 @@ class PoScreen extends StatelessWidget {
                 leading: const Icon(Icons.local_shipping_outlined),
                 title: Text(supplier?.name ?? po.supplierId),
                 subtitle: supplier != null && !supplier.dateOrderConfigured
-                    ? const Text('صيغة تاريخ هذا المورد غير معرّفة: التواريخ مثل 03/04 ستُراجع')
+                    ? const Text("This supplier's date format isn't set: dates like 03/04 will go to review")
                     : null,
               ),
               const Divider(height: 1),
@@ -47,10 +48,9 @@ class PoScreen extends StatelessWidget {
                     return ListTile(
                       enabled: remaining > 0,
                       title: Text(line.itemName),
-                      subtitle: Text('${line.itemSku} · طُلب ${line.orderedCartons} كرتونة',
-                          textDirection: TextDirection.rtl),
+                      subtitle: Text('${line.itemSku} · ${cartons(line.orderedCartons)} ordered'),
                       trailing: remaining > 0
-                          ? Text('متبقٍ $remaining', style: Theme.of(context).textTheme.titleMedium)
+                          ? Text('$remaining left', style: Theme.of(context).textTheme.titleMedium)
                           : const Icon(Icons.check, color: Colors.green),
                       onTap: remaining > 0
                           ? () => Navigator.push(
