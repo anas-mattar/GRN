@@ -1,0 +1,67 @@
+@base = http://localhost:5090
+@scanId = 0b6f5a8e-1c2d-4e5f-8a9b-0c1d2e3f4a5b
+@operationId = 7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+
+### Offline data for the app
+GET {{base}}/api/v1/sync/bootstrap
+
+### Upload a photo (replace photo.jpg with a real carton photo next to this file)
+POST {{base}}/api/v1/scans
+Content-Type: multipart/form-data; boundary=b
+
+--b
+Content-Disposition: form-data; name="scanId"
+
+{{scanId}}
+--b
+Content-Disposition: form-data; name="supplierId"
+
+SUP-001
+--b
+Content-Disposition: form-data; name="itemId"
+
+ITM-1001
+--b
+Content-Disposition: form-data; name="deviceText"
+
+EXP 12/05/2027
+--b
+Content-Disposition: form-data; name="image"; filename="photo.jpg"
+Content-Type: image/jpeg
+
+< ./photo.jpg
+--b--
+
+### Confirm the receipt
+POST {{base}}/api/v1/receipts
+Content-Type: application/json
+
+{
+  "operationId": "{{operationId}}",
+  "scanId": "{{scanId}}",
+  "purchaseOrderId": "PO-2026-0101",
+  "lineId": 1,
+  "cartons": 5,
+  "confirmedExpiryDate": "2027-05-12",
+  "confirmedSource": "Device",
+  "capturedAt": "2026-12-03T14:00:00+08:00",
+  "receivedBy": "worker1"
+}
+
+### Receipt status
+GET {{base}}/api/v1/receipts/{{operationId}}
+
+### Supervisor queue
+GET {{base}}/api/v1/receipts?status=PendingReview
+
+### Approve with a corrected date
+POST {{base}}/api/v1/receipts/{{operationId}}/approve
+Content-Type: application/json
+
+{ "expiryDate": "2027-05-12", "reviewedBy": "supervisor1", "note": "Checked the carton" }
+
+### Reject
+POST {{base}}/api/v1/receipts/{{operationId}}/reject
+Content-Type: application/json
+
+{ "reviewedBy": "supervisor1", "reason": "Wrong item" }

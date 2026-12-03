@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Grn.Gateway/Grn.Gateway.csproj" />
+    <Project Path="src/Grn.MockApi/Grn.MockApi.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Grn.Gateway.Tests/Grn.Gateway.Tests.csproj" />
+  </Folder>
+</Solution>

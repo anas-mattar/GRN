@@ -1,0 +1,7 @@
+bin/
+obj/
+.vs/
+*.user
+src/Grn.Gateway/data/
+_to_delete/
+mobile/grn_receiving/ios/MLKitBundles/

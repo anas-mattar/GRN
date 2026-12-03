@@ -1,0 +1,4 @@
+#include "Generated.xcconfig"
+
+// Required by Google ML Kit (google_mlkit_text_recognition README).
+OTHER_LDFLAGS = $(inherited) -ObjC -all_load

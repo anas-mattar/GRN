@@ -1,0 +1,84 @@
+# Builds installable test apps. Run it from GitHub: Actions > "Build test apps" > Run workflow.
+# Download the results from the run's "Artifacts" section.
+#   Android: grn-receiving-android  -> app-release.apk, install directly on the phone.
+#   iOS:     grn-receiving-ios-unsigned -> grn_receiving-unsigned.ipa, install with Sideloadly
+#            (signs it with your Apple ID; with a free Apple ID it works for 7 days).
+name: Build test apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      android:
+        description: Build the Android APK
+        type: boolean
+        default: true
+      ios:
+        description: Build the unsigned iOS .ipa (uses macOS minutes)
+        type: boolean
+        default: true
+
+env:
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  android:
+    if: ${{ inputs.android }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile/grn_receiving
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test
+      # Signed with the debug key from the Flutter template: fine for testing, not for the Play Store.
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grn-receiving-android
+          path: mobile/grn_receiving/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
+
+  ios:
+    if: ${{ inputs.ios }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile/grn_receiving
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Add the ML Kit text model to the app
+        run: |
+          sh ios/download_mlkit_bundles.sh
+          gem install xcodeproj --no-document --user-install
+          export PATH="$(ruby -e 'print Gem.user_dir')/bin:$PATH"
+          ruby ios/add_mlkit_bundle.rb
+      - name: Build without signing
+        run: flutter build ios --release --no-codesign
+      - name: Package as .ipa
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry grn_receiving-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grn-receiving-ios-unsigned
+          path: mobile/grn_receiving/grn_receiving-unsigned.ipa
+          retention-days: 14

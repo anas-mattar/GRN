@@ -1,0 +1,65 @@
+@base = http://localhost:5080
+
+### Suppliers
+GET {{base}}/api/v1/suppliers
+
+### Open purchase orders for a supplier
+GET {{base}}/api/v1/suppliers/SUP-003/purchase-orders?status=Open
+
+### Purchase order with lines
+GET {{base}}/api/v1/purchase-orders/PO-2026-0301
+
+### Item master data
+GET {{base}}/api/v1/items/ITM-3001
+
+### Create a GRN line (send twice to see the idempotent replay)
+POST {{base}}/api/v1/grn-lines
+Content-Type: application/json
+
+{
+  "operationId": "11111111-1111-1111-1111-111111111111",
+  "purchaseOrderId": "PO-2026-0301",
+  "lineId": 1,
+  "cartons": 4,
+  "expiryDate": "2027-05-30",
+  "lotNumber": "L1",
+  "capturedAt": "2026-12-03T14:00:00+08:00",
+  "receivedBy": "worker1",
+  "imageRef": "img/abc.jpg"
+}
+
+### Quantity above the remaining cartons -> 422 QUANTITY_EXCEEDS_ORDERED
+POST {{base}}/api/v1/grn-lines
+Content-Type: application/json
+
+{
+  "operationId": "22222222-2222-2222-2222-222222222222",
+  "purchaseOrderId": "PO-2026-0301",
+  "lineId": 2,
+  "cartons": 99,
+  "expiryDate": "2027-05-30"
+}
+
+### Closed purchase order -> 409 PO_CLOSED
+POST {{base}}/api/v1/grn-lines
+Content-Type: application/json
+
+{
+  "operationId": "33333333-3333-3333-3333-333333333333",
+  "purchaseOrderId": "PO-2026-0102",
+  "lineId": 1,
+  "cartons": 1,
+  "expiryDate": "2027-05-30"
+}
+
+### GRN lines created so far
+GET {{base}}/api/v1/grn-lines?purchaseOrderId=PO-2026-0301
+
+### Mock: 2-second delay and fail the next 3 calls with 503
+PUT {{base}}/_mock/faults
+Content-Type: application/json
+
+{ "delayMs": 2000, "failNextCount": 3 }
+
+### Mock: restore seed data
+POST {{base}}/_mock/reset
