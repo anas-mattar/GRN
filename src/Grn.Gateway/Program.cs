@@ -15,6 +15,7 @@ builder.Services.Configure<InventoryOptions>(config.GetSection("Inventory"));
 builder.Services.Configure<StorageOptions>(config.GetSection("Storage"));
 builder.Services.Configure<ExtractionOptions>(config.GetSection("Extraction"));
 builder.Services.Configure<AnthropicOptions>(config.GetSection("Anthropic"));
+builder.Services.Configure<PaddleOcrOptions>(config.GetSection("PaddleOcr"));
 builder.Services.Configure<ValidationOptions>(config.GetSection("Validation"));
 builder.Services.Configure<WorkerOptions>(config.GetSection("Worker"));
 
@@ -33,22 +34,43 @@ builder.Services.AddHttpClient<InventoryClient>(c =>
     c.Timeout = TimeSpan.FromSeconds(inventoryOptions.TimeoutSeconds);
 });
 
-// Server-side reader: Claude vision when an API key is set (or Provider=Anthropic), otherwise the phone's OCR text.
+// Server-side reader. Auto: Claude when an API key is set, else the local OCR service when configured,
+// else the phone's OCR text.
 var anthropic = config.GetSection("Anthropic").Get<AnthropicOptions>() ?? new AnthropicOptions();
-var provider = config["Extraction:Provider"] ?? "Auto";
-var useAnthropic = provider.Equals("Anthropic", StringComparison.OrdinalIgnoreCase)
-                   || (provider.Equals("Auto", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(anthropic.ApiKey));
-if (useAnthropic)
+var paddle = config.GetSection("PaddleOcr").Get<PaddleOcrOptions>() ?? new PaddleOcrOptions();
+var provider = (config["Extraction:Provider"] ?? "Auto").Trim();
+var reader = provider.ToLowerInvariant() switch
 {
-    builder.Services.AddHttpClient<IExpiryReader, AnthropicExpiryReader>(c =>
-    {
-        c.BaseAddress = new Uri(anthropic.BaseUrl.TrimEnd('/') + "/");
-        c.Timeout = TimeSpan.FromSeconds(anthropic.TimeoutSeconds);
-    });
-}
-else
+    "anthropic" => "Anthropic",
+    "paddleocr" => "PaddleOcr",
+    "devicetext" => "DeviceText",
+    "auto" when !string.IsNullOrWhiteSpace(anthropic.ApiKey) => "Anthropic",
+    "auto" when !string.IsNullOrWhiteSpace(paddle.BaseUrl) => "PaddleOcr",
+    "auto" => "DeviceText",
+    _ => throw new InvalidOperationException(
+        $"Extraction:Provider '{provider}' is not one of Auto, PaddleOcr, Anthropic, DeviceText.")
+};
+switch (reader)
 {
-    builder.Services.AddSingleton<IExpiryReader, DeviceTextReader>();
+    case "Anthropic":
+        builder.Services.AddHttpClient<IExpiryReader, AnthropicExpiryReader>(c =>
+        {
+            c.BaseAddress = new Uri(anthropic.BaseUrl.TrimEnd('/') + "/");
+            c.Timeout = TimeSpan.FromSeconds(anthropic.TimeoutSeconds);
+        });
+        break;
+    case "PaddleOcr":
+        if (string.IsNullOrWhiteSpace(paddle.BaseUrl))
+            throw new InvalidOperationException("Extraction:Provider is PaddleOcr but PaddleOcr:BaseUrl is empty.");
+        builder.Services.AddHttpClient<IExpiryReader, PaddleOcrReader>(c =>
+        {
+            c.BaseAddress = new Uri(paddle.BaseUrl.TrimEnd('/') + "/");
+            c.Timeout = TimeSpan.FromSeconds(paddle.TimeoutSeconds);
+        });
+        break;
+    default:
+        builder.Services.AddSingleton<IExpiryReader, DeviceTextReader>();
+        break;
 }
 
 builder.Services.AddScoped<ScanService>();
@@ -67,8 +89,12 @@ using (var scope = app.Services.CreateScope())
     // Creates the SQLite schema on first run. Switch to EF migrations before the schema needs to evolve in production.
     scope.ServiceProvider.GetRequiredService<GatewayDb>().Database.EnsureCreated();
 }
-app.Logger.LogInformation("Server-side expiry reader: {Reader}; inventory API: {Inventory}",
-    useAnthropic ? $"Anthropic ({anthropic.Model})" : "DeviceText (no image model)", inventoryOptions.BaseUrl);
+app.Logger.LogInformation("Server-side expiry reader: {Reader}; inventory API: {Inventory}", reader switch
+{
+    "Anthropic" => $"Anthropic ({anthropic.Model}): photos are sent to Anthropic",
+    "PaddleOcr" => $"PaddleOcr at {paddle.BaseUrl}: photos stay on this network",
+    _ => "DeviceText (no image reading on the server)"
+}, inventoryOptions.BaseUrl);
 
 app.UseCors();
 
@@ -97,7 +123,7 @@ app.MapGet("/", () => Results.Ok(new
 {
     service = "GRN Gateway",
     contract = "/openapi/v1.json",
-    reader = useAnthropic ? "Anthropic" : "DeviceText"
+    reader
 })).ExcludeFromDescription();
 
 var api = app.MapGroup("/api/v1");

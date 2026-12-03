@@ -5,3 +5,5 @@ obj/
 src/Grn.Gateway/data/
 _to_delete/
 mobile/grn_receiving/ios/MLKitBundles/
+ocr-service/.venv/
+__pycache__/

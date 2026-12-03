@@ -14,6 +14,7 @@
 |---|---|
 | `mobile/grn_receiving` | تطبيق Flutter لأندرويد و iOS (انظر `mobile/grn_receiving/README.md`) |
 | `src/Grn.Gateway` | خادم الوسيط: يستقبل الصور والعمليات، يقرأ التاريخ، يتحقق، يرحّل أو يحوّل للمراجعة |
+| `ocr-service` | خدمة OCR محلية (PaddleOCR) تقرأ الصور على جهازكم دون إرسالها لأي جهة (انظر `ocr-service/README.md`) |
 | `src/Grn.MockApi` | خادم وهمي يحاكي الـ API الداخلي حتى يُبنى الحقيقي |
 | `tests/Grn.Gateway.Tests` | اختبارات وحدة: محلل التواريخ، قواعد التحقق، قارئ Claude |
 | `contract/openapi.json` | عقد الـ API الداخلي (يبني عليه فريقكم الـ API الحقيقي) |
@@ -41,9 +42,10 @@ dotnet run
 
 | الإعداد `Extraction:Provider` | السلوك |
 |---|---|
-| `Auto` (الافتراضي) | Claude إذا وُجد مفتاح API، وإلا `DeviceText` |
-| `Anthropic` | نموذج Claude للرؤية يقرأ الصورة نفسها |
-| `DeviceText` | دون نموذج: يحلّل نص OCR الذي أرسله الموبايل بقواعد الخادم وقالب المورد |
+| `Auto` (الافتراضي) | Claude إذا وُجد مفتاح API، وإلا `PaddleOcr` إذا كان `PaddleOcr:BaseUrl` معرّفاً (وهو معرّف افتراضياً)، وإلا `DeviceText` |
+| `PaddleOcr` | خدمة OCR المحلية في `ocr-service` تقرأ الصورة على جهازكم؛ **الصور لا تغادر شبكتكم**. إذا كانت متوقفة يُحلَّل نص الهاتف بدلاً منها |
+| `Anthropic` | نموذج Claude للرؤية يقرأ الصورة نفسها؛ **الصور تُرسل إلى Anthropic** |
+| `DeviceText` | دون قراءة صور على الخادم: يحلّل نص OCR الذي أرسله الموبايل بقواعد الخادم وقالب المورد |
 
 لتفعيل Claude، ضع المفتاح خارج الملفات (لا تضعه في `appsettings.json`):
 

@@ -24,9 +24,10 @@ public sealed class ExtractionOptions
 {
     /// <summary>
     /// Which reader the server uses on each photo:
-    /// Anthropic = Claude vision model (needs Anthropic:ApiKey);
-    /// DeviceText = parse the OCR text sent by the phone (no image model);
-    /// Auto = Anthropic when an API key is set, otherwise DeviceText.
+    /// PaddleOcr = local OCR service in ocr-service/ (photos stay on your network);
+    /// Anthropic = Claude vision model (needs Anthropic:ApiKey; photos are sent to Anthropic);
+    /// DeviceText = parse the OCR text sent by the phone (no image reading on the server);
+    /// Auto = Anthropic when an API key is set, else PaddleOcr when PaddleOcr:BaseUrl is set, else DeviceText.
     /// </summary>
     public string Provider { get; set; } = "Auto";
 
@@ -46,6 +47,16 @@ public sealed class ExtractionOptions
 public sealed class SupplierFormat
 {
     public DateOrder DateOrder { get; set; } = DateOrder.DMY;
+}
+
+/// <summary>The local OCR service (ocr-service/app.py).</summary>
+public sealed class PaddleOcrOptions
+{
+    /// <summary>Empty disables it under Provider=Auto.</summary>
+    public string? BaseUrl { get; set; } = "http://127.0.0.1:5100";
+
+    /// <summary>The medium model takes a few seconds per photo on a CPU; allow for a busy moment.</summary>
+    public int TimeoutSeconds { get; set; } = 30;
 }
 
 public sealed class AnthropicOptions
