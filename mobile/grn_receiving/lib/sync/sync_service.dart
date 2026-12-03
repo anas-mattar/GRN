@@ -100,9 +100,13 @@ class SyncService extends ChangeNotifier {
   Future<void> _pass(bool refreshData) async {
     final api = this.api();
     try {
-      for (final r in await store.receipts(onlyOpen: true)) {
+      final open = await store.receipts(onlyOpen: true);
+      // Photos and receipts not yet accepted by the server: one at a time, in order.
+      for (final r in open.where((r) => r.stage != UploadStage.submitted)) {
         await _advance(api, r);
       }
+      // Receipts the server already has: their states in batches, one request per 200.
+      await _followSubmitted(api, (await store.receipts(onlyOpen: true)).where((r) => r.stage == UploadStage.submitted).toList());
       if (refreshData) {
         final json = await api.getBootstrapJson();
         bootstrap = Bootstrap.fromJson(json);
@@ -157,10 +161,6 @@ class SyncService extends ChangeNotifier {
         return;
       }
 
-      if (r.stage == UploadStage.submitted) {
-        _apply(r, await api.getReceipt(r.operationId));
-        await store.upsertReceipt(r);
-      }
     } on ApiException catch (e) {
       if (e.isTransient) {
         r.attempts++;
@@ -171,6 +171,22 @@ class SyncService extends ChangeNotifier {
         await store.upsertReceipt(r);
       } else {
         await _fail(r, e.toString());
+      }
+    }
+  }
+
+  Future<void> _followSubmitted(ApiClient api, List<LocalReceipt> submitted) async {
+    for (var i = 0; i < submitted.length; i += 200) {
+      final batch = submitted.skip(i).take(200).toList();
+      final states = await api.getReceiptStatuses([for (final r in batch) r.operationId]);
+      for (final r in batch) {
+        final state = states[r.operationId];
+        if (state == null) {
+          r.stage = UploadStage.receiptPending; // the server no longer knows it: send it again (idempotent)
+        } else {
+          _apply(r, state);
+        }
+        await store.upsertReceipt(r);
       }
     }
   }

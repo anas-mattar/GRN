@@ -95,6 +95,8 @@ public sealed record ReceiptResponse(
         r.NextAttemptAt, r.CapturedAt, r.ReceivedBy, r.ReviewedBy, r.ReviewedAt, r.ReviewNote, r.CreatedAt, r.UpdatedAt);
 }
 
+public sealed record ReceiptStatusRequest(List<Guid>? OperationIds);
+
 /// <param name="ExpiryDate">Corrected expiry date; omit to keep the current one.</param>
 /// <param name="Cartons">Corrected carton count; omit to keep the current one.</param>
 public sealed record ApproveRequest(DateOnly? ExpiryDate, int? Cartons, string? ReviewedBy, string? Note);

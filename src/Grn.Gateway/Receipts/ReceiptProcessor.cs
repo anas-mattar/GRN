@@ -2,6 +2,7 @@ using System.Text.Json;
 using Grn.Gateway.Data;
 using Grn.Gateway.Extraction;
 using Grn.Gateway.Inventory;
+using Grn.Gateway.Sync;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -15,6 +16,7 @@ public sealed class ReceiptProcessor(
     GatewayDb db,
     ScanService scans,
     InventoryClient inventory,
+    BootstrapService bootstrap,
     IOptions<ExtractionOptions> extraction,
     IOptions<ValidationOptions> validation,
     IOptions<WorkerOptions> worker,
@@ -183,6 +185,7 @@ public sealed class ReceiptProcessor(
         {
             receipt.Status = ReceiptStatus.Posted;
             receipt.GrnLineId = result.Line!.Id;
+            bootstrap.Invalidate(); // remaining quantities changed
             receipt.NextAttemptAt = null;
             receipt.LastError = null;
             log.LogInformation("Receipt {OperationId} posted as {GrnLineId}", receipt.OperationId, receipt.GrnLineId);

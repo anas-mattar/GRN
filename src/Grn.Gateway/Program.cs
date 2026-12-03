@@ -4,6 +4,9 @@ using Grn.Gateway.Data;
 using Grn.Gateway.Extraction;
 using Grn.Gateway.Inventory;
 using Grn.Gateway.Receipts;
+using Grn.Gateway.Sync;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -18,6 +21,8 @@ builder.Services.Configure<AnthropicOptions>(config.GetSection("Anthropic"));
 builder.Services.Configure<PaddleOcrOptions>(config.GetSection("PaddleOcr"));
 builder.Services.Configure<ValidationOptions>(config.GetSection("Validation"));
 builder.Services.Configure<WorkerOptions>(config.GetSection("Worker"));
+builder.Services.Configure<SyncOptions>(config.GetSection("Sync"));
+var security = config.GetSection("Security").Get<SecurityOptions>() ?? new SecurityOptions();
 
 var storage = config.GetSection("Storage").Get<StorageOptions>() ?? new StorageOptions();
 var dbPath = Path.Combine(builder.Environment.ContentRootPath, storage.DatabasePath);
@@ -75,19 +80,56 @@ switch (reader)
 
 builder.Services.AddScoped<ScanService>();
 builder.Services.AddScoped<ReceiptProcessor>();
+builder.Services.AddSingleton<BootstrapService>();
 builder.Services.AddHostedService<ReceiptWorker>();
 
 builder.Services.AddOpenApi();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = true);
-builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+// Browsers only: listed origins may call the API. Phone apps do not use CORS.
+builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
+{
+    if (security.CorsAllowedOrigins.Length > 0)
+        p.WithOrigins(security.CorsAllowedOrigins).AllowAnyHeader().AllowAnyMethod();
+}));
+
+// Per-device (IP address) limits so one device cannot flood the server or the OCR service.
+builder.Services.AddRateLimiter(o =>
+{
+    static string Device(HttpContext c) => c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(c =>
+        RateLimitPartition.GetFixedWindowLimiter(Device(c), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = Math.Max(1, security.RequestsPerMinute),
+            Window = TimeSpan.FromMinutes(1)
+        }));
+    o.AddPolicy("scans", c =>
+        RateLimitPartition.GetFixedWindowLimiter(Device(c), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = Math.Max(1, security.ScansPerMinute),
+            Window = TimeSpan.FromMinutes(1)
+        }));
+    o.OnRejected = async (context, ct) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retry))
+            context.HttpContext.Response.Headers.RetryAfter = ((int)retry.TotalSeconds).ToString();
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new ApiError("TOO_MANY_REQUESTS", "Too many requests from this device; try again shortly."), ct);
+    };
+});
 
 var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
 {
     // Creates the SQLite schema on first run. Switch to EF migrations before the schema needs to evolve in production.
-    scope.ServiceProvider.GetRequiredService<GatewayDb>().Database.EnsureCreated();
+    var db = scope.ServiceProvider.GetRequiredService<GatewayDb>();
+    db.Database.EnsureCreated();
+    // WAL lets the background worker write while requests read, instead of blocking each other.
+    // The setting is stored in the database file.
+    db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
 }
 app.Logger.LogInformation("Server-side expiry reader: {Reader}; inventory API: {Inventory}", reader switch
 {
@@ -97,6 +139,7 @@ app.Logger.LogInformation("Server-side expiry reader: {Reader}; inventory API: {
 }, inventoryOptions.BaseUrl);
 
 app.UseCors();
+app.UseRateLimiter();
 
 // Malformed JSON, missing form fields or wrong types -> the same error body as every other failure.
 app.Use(async (ctx, next) =>
@@ -130,28 +173,7 @@ var api = app.MapGroup("/api/v1");
 
 // ---------------- Offline data for the app ----------------
 
-api.MapGet("/sync/bootstrap", async (InventoryClient inventory, IOptions<ExtractionOptions> ex, TimeProvider clock, CancellationToken ct) =>
-    {
-        var o = ex.Value;
-        var suppliers = await inventory.GetSuppliersAsync(ct);
-        var orders = new List<InvPurchaseOrder>();
-        foreach (var s in suppliers)
-            foreach (var summary in await inventory.GetPurchaseOrdersAsync(s.Id, "Open", ct))
-                if (await inventory.GetPurchaseOrderAsync(summary.Id, ct) is { } po)
-                    orders.Add(po);
-
-        var items = new List<InvItem>();
-        foreach (var itemId in orders.SelectMany(p => p.Lines).Select(l => l.ItemId).Distinct())
-            if (await inventory.GetItemAsync(itemId, ct) is { } item)
-                items.Add(item);
-
-        var bootstrapSuppliers = suppliers.Select(s => o.Suppliers.TryGetValue(s.Id, out var f)
-            ? new BootstrapSupplier(s.Id, s.Code, s.Name, f.DateOrder, true)
-            : new BootstrapSupplier(s.Id, s.Code, s.Name, o.DefaultDateOrder, false)).ToList();
-
-        return Results.Ok(new BootstrapResponse(clock.GetUtcNow().UtcDateTime, o.DefaultDateOrder, o.MinConfidence,
-            bootstrapSuppliers, orders, items));
-    })
+api.MapGet("/sync/bootstrap", (BootstrapService bootstrap, CancellationToken ct) => bootstrap.GetAsync(ct))
     .WithName("GetBootstrap").WithTags("Sync")
     .WithSummary("Open purchase orders, items and supplier date formats for the app to cache for offline work.")
     .Produces<BootstrapResponse>()
@@ -203,6 +225,7 @@ api.MapPost("/scans", async (
         return Results.Created($"/api/v1/scans/{id}", ScanResponse.From(scan, ex.Value.MinConfidence));
     })
     .DisableAntiforgery()
+    .RequireRateLimiting("scans")
     .Accepts<IFormFile>("multipart/form-data")
     .WithName("UploadScan").WithTags("Scans")
     .WithSummary("Upload a carton photo and get the expiry date the server read from it.")
@@ -215,7 +238,8 @@ api.MapPost("/scans", async (
     .Produces<ScanResponse>(200)
     .Produces<ApiError>(400)
     .Produces<ApiError>(413)
-    .Produces<ApiError>(415);
+    .Produces<ApiError>(415)
+    .Produces<ApiError>(429);
 
 api.MapGet("/scans/{scanId:guid}", async (Guid scanId, GatewayDb db, IOptions<ExtractionOptions> ex, CancellationToken ct) =>
         await db.Scans.FindAsync([scanId], ct) is { } scan
@@ -309,6 +333,23 @@ api.MapGet("/receipts/{operationId:guid}", async (Guid operationId, GatewayDb db
     .WithName("GetReceipt").WithTags("Receipts")
     .Produces<ReceiptResponse>()
     .Produces<ApiError>(404);
+
+api.MapPost("/receipts/status", async (ReceiptStatusRequest body, GatewayDb db, CancellationToken ct) =>
+    {
+        var ids = (body.OperationIds ?? []).Distinct().ToList();
+        if (ids.Count > 200)
+            return Error(400, "VALIDATION_ERROR", "Ask for at most 200 receipts at a time.");
+
+        var receipts = await db.Receipts.AsNoTracking().Where(r => ids.Contains(r.OperationId)).ToListAsync(ct);
+        var scanIds = receipts.Select(r => r.ScanId).ToList();
+        var scans = await db.Scans.AsNoTracking().Where(s => scanIds.Contains(s.ScanId)).ToDictionaryAsync(s => s.ScanId, ct);
+        return Results.Ok(receipts.Select(r => ReceiptResponse.From(r, scans.GetValueOrDefault(r.ScanId))).ToList());
+    })
+    .WithName("GetReceiptStatuses").WithTags("Receipts")
+    .WithSummary("Current state of several receipts in one call (the app follows its open receipts with this).")
+    .WithDescription("Unknown operation ids are left out of the answer. At most 200 ids per call.")
+    .Produces<List<ReceiptResponse>>()
+    .Produces<ApiError>(400);
 
 api.MapGet("/receipts", async (ReceiptStatus? status, string? purchaseOrderId, int? take, GatewayDb db, CancellationToken ct) =>
     {

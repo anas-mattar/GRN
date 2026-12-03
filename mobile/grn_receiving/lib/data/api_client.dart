@@ -96,10 +96,28 @@ class ApiClient {
         const Duration(seconds: 45)));
   }
 
+  /// Current state of several receipts in one call (at most 200 ids). Unknown ids are left out.
+  Future<Map<String, ReceiptState>> getReceiptStatuses(List<String> operationIds) async {
+    final response = await _send(
+        () => _http.post(_uri('/api/v1/receipts/status'),
+            headers: {'Content-Type': 'application/json'}, body: jsonEncode({'operationIds': operationIds})),
+        const Duration(seconds: 20));
+    return {
+      for (final r in jsonDecode(utf8.decode(response.bodyBytes)) as List)
+        (r as Map<String, dynamic>)['operationId'] as String: ReceiptState.fromJson(r)
+    };
+  }
+
   Future<ReceiptState> getReceipt(String operationId) async =>
       ReceiptState.fromJson(await _json(() => _http.get(_uri('/api/v1/receipts/$operationId')), const Duration(seconds: 15)));
 
   Future<Map<String, dynamic>> _json(Future<http.Response> Function() send, Duration timeout) async {
+    final response = await _send(send, timeout);
+    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  /// Sends a request and returns a successful response, or throws [OfflineException] / [ApiException].
+  Future<http.Response> _send(Future<http.Response> Function() send, Duration timeout) async {
     final http.Response response;
     try {
       response = await send().timeout(timeout);
@@ -114,9 +132,7 @@ class ApiClient {
     }
 
     final text = utf8.decode(response.bodyBytes);
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      return jsonDecode(text) as Map<String, dynamic>;
-    }
+    if (response.statusCode >= 200 && response.statusCode < 300) return response;
     Map<String, dynamic>? error;
     try {
       error = jsonDecode(text) as Map<String, dynamic>;

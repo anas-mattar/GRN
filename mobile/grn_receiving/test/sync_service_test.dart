@@ -191,13 +191,20 @@ void main() {
     final sync = SyncService(
       store: store,
       api: () => ApiClient('http://server', client: MockClient((req) async {
-        if (req.url.path == '/api/v1/receipts/op-1') {
-          return json(200, {
-            'status': status,
-            'issues': [
-              if (status == 'PendingReview') {'code': 'BATCH_MISMATCH', 'severity': 'Review', 'message': 'x'}
-            ]
-          });
+        if (req.url.path == '/api/v1/receipts/status') {
+          expect(jsonDecode(req.body), {'operationIds': ['op-1']});
+          return http.Response(
+              jsonEncode([
+                {
+                  'operationId': 'op-1',
+                  'status': status,
+                  'issues': [
+                    if (status == 'PendingReview') {'code': 'BATCH_MISMATCH', 'severity': 'Review', 'message': 'x'}
+                  ]
+                }
+              ]),
+              200,
+              headers: {'content-type': 'application/json'});
         }
         return json(503, {'code': 'X', 'message': 'x'});
       })),

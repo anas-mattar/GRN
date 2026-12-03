@@ -81,6 +81,22 @@ public sealed class ValidationOptions
     public bool ReviewOnBatchMismatch { get; set; } = true;
 }
 
+/// <summary>Who may call the gateway, and how often.</summary>
+public sealed class SecurityOptions
+{
+    /// <summary>
+    /// Web pages (origins) allowed to call the gateway from a browser, e.g. a future supervisor web page.
+    /// Empty: no browser page from another origin may call it. Phone apps are not affected by CORS.
+    /// </summary>
+    public string[] CorsAllowedOrigins { get; set; } = [];
+
+    /// <summary>Requests per minute from one device (IP address) to any endpoint.</summary>
+    public int RequestsPerMinute { get; set; } = 300;
+
+    /// <summary>Photo uploads per minute from one device: one carton every 2 seconds is 30.</summary>
+    public int ScansPerMinute { get; set; } = 60;
+}
+
 public sealed class WorkerOptions
 {
     public int IntervalSeconds { get; set; } = 10;
