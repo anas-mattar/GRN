@@ -192,10 +192,13 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         supplierId: supplierId,
         itemId: itemId,
         deviceText: deviceText,
-        timeout: const Duration(seconds: 20),
+        // In the background, so a slow server costs the worker nothing; the sync retries after this anyway.
+        timeout: const Duration(seconds: 60),
       );
     } on OfflineException catch (e) {
-      error = '${e.message} (${services.settings.serverUrl})';
+      error = serverClock.elapsed.inSeconds >= 55
+          ? 'No answer within 60 s: the server may be busy or slow (${services.settings.serverUrl})'
+          : '${e.message} (${services.settings.serverUrl})';
     } on ApiException catch (e) {
       // The sync will send the photo again; show why it failed now.
       error = e.isAccessDenied ? 'Access key refused: check it in Settings' : _short(e);
@@ -382,12 +385,12 @@ class _ReadingCard extends StatelessWidget {
         Expanded(child: Text(parts.join(' · '), style: theme.textTheme.bodySmall)),
       ],
     );
-    if (errors.isEmpty) return row;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         row,
         for (final e in errors) SelectableText(e, style: TextStyle(fontSize: 12, color: Colors.red.shade800)),
+        _PhoneText(text: reading.deviceText),
       ],
     );
   }
@@ -448,6 +451,53 @@ class _ReadingCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The raw text the phone read from the photo, folded away: shows why a date was or was not found.
+class _PhoneText extends StatefulWidget {
+  const _PhoneText({required this.text});
+
+  final String text;
+
+  @override
+  State<_PhoneText> createState() => _PhoneTextState();
+}
+
+class _PhoneTextState extends State<_PhoneText> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          onTap: () => setState(() => _open = !_open),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(_open ? Icons.expand_less : Icons.expand_more, size: 16),
+                Text(_open ? 'Hide the text the phone read' : 'Show the text the phone read', style: style),
+              ],
+            ),
+          ),
+        ),
+        if (_open)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            color: Colors.black.withValues(alpha: 0.04),
+            child: SelectableText(
+              widget.text.trim().isEmpty ? '(no text found on the photo)' : widget.text,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ),
+      ],
     );
   }
 }

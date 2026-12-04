@@ -38,6 +38,7 @@ WORKERS = max(1, int(os.environ.get("GRN_OCR_WORKERS") or max(1, CORES // 4)))
 # Split the cores between workers so they do not fight over the same CPUs.
 THREADS = max(1, CORES // WORKERS)
 DET_SIZE = int(os.environ.get("GRN_OCR_DET_SIZE") or 960)
+UPRIGHT_CONFIDENCE = 0.85
 
 # Pool of loaded pipelines. One pipeline is not safe to call from several threads at once, so each
 # request borrows one; with several, photos from different workers are read in parallel.
@@ -74,6 +75,7 @@ def load():
 
 _MONTHS = "JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MAC|MEI|OGO|OKT|DIS"
 _NUMERIC = re.compile(r"(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?!\d)")
+_COMPACT = re.compile(r"(?<!\d)(\d{2})(\d{2})(\d{2}|20\d{2})(?!\d)")  # 071127, 04082027
 _OTHER = re.compile(rf"(?<!\d)20\d\d[./-]\d{{1,2}}[./-]\d{{1,2}}(?!\d)|(?<!\d)20\d{{6}}(?!\d)|(?:{_MONTHS})[A-Z]*[ ./-]?\d{{2,4}}(?!\d)", re.I)
 
 
@@ -83,10 +85,11 @@ _RUN_TOGETHER = re.compile(r"(\d{1,2}[./-]\d{1,2}[./-]20\d{2})(?=\d{1,2}[./-]\d{
 def has_date(text):
     """True when the text holds a plausible date, so a misread like '0/2/026' does not count."""
     text = _RUN_TOGETHER.sub(r"\1 ", text)  # "15/08/202716/08/2026" is two dates
-    for m in _NUMERIC.finditer(text):
-        a, b, year = int(m.group(1)), int(m.group(2)), m.group(3)
-        if (len(year) == 2 or year.startswith("20")) and 1 <= a <= 31 and 1 <= b <= 31 and min(a, b) <= 12:
-            return True
+    for pattern in (_NUMERIC, _COMPACT):
+        for m in pattern.finditer(text):
+            a, b, year = int(m.group(1)), int(m.group(2)), m.group(3)
+            if (len(year) == 2 or year.startswith("20")) and 1 <= a <= 31 and 1 <= b <= 31 and min(a, b) <= 12:
+                return True
     return bool(_OTHER.search(text))
 
 
@@ -94,10 +97,14 @@ def read(path):
     ocr = _pool.get()  # waits while every worker is busy
     try:
         # Phone photos are upright almost always (the camera app rotates them). The automatic straightening can
-        # misjudge a carton (it turned an upright Snickers carton upside down), so read the photo as taken first
-        # and straighten only when no date was found.
+        # misjudge a carton (it turned an upright Snickers carton upside down), so read the photo as taken first.
+        # Read it again straightened only when that found no date AND read poorly: upright cartons read at
+        # 0.9-1.0 confidence, a sideways one at about 0.7. A second reading doubles the time, so it is avoided
+        # when the photo is clearly upright and simply has no readable date.
         result = ocr.predict(path, use_doc_orientation_classify=False)[0].json["res"]
-        if not has_date(" ".join(result["rec_texts"])):
+        scores = result["rec_scores"]
+        read_well = bool(scores) and sum(scores) / len(scores) >= UPRIGHT_CONFIDENCE
+        if not has_date(" ".join(result["rec_texts"])) and not read_well:
             straightened = ocr.predict(path, use_doc_orientation_classify=True)[0].json["res"]
             if has_date(" ".join(straightened["rec_texts"])):
                 result = straightened
