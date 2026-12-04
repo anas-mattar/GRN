@@ -58,17 +58,15 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Api-Key: $SUPERVISOR_KEY" "$G/receipts?status=PendingReview")" = 200
           echo "Review needs the supervisor key"
 
-      - name: Reach it from the internet through a Cloudflare quick tunnel
+      - name: One-command deploy (deploy.sh --quick), then reach it from the internet
         run: |
           set -eu
-          docker compose --profile quick-tunnel up -d cloudflared-quick
-          URL=""
-          for i in $(seq 1 30); do
-            URL=$(docker compose --profile quick-tunnel logs cloudflared-quick 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | head -1 || true)
-            [ -n "$URL" ] && break; sleep 2
-          done
+          # deploy.sh makes its own .env with new keys; drop the test keys so compose uses those.
+          env -u DEVICE_KEY -u SUPERVISOR_KEY ./deploy.sh --quick --no-build | tee /tmp/deploy.out
+          URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/deploy.out | grep -v '^https://api\.' | head -1)
+          KEY=$(grep -E '^DEVICE_KEY=' .env | cut -d= -f2)
           echo "Tunnel: $URL"
-          test -n "$URL"
+          test -n "$URL" && test ${#KEY} -ge 40
           CODE=""
           for i in $(seq 1 40); do  # the new hostname takes a few seconds to resolve
             CODE=$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/v1/sync/bootstrap" || true)
@@ -76,8 +74,8 @@ jobs:
           done
           test "$CODE" = 401
           echo "Through the tunnel without a key: refused"
-          curl -sf -H "X-Api-Key: $DEVICE_KEY" "$URL/api/v1/sync/bootstrap" | jq -e '.purchaseOrders | length == 3'
-          echo "Through the tunnel with the device key: works"
+          curl -sf -H "X-Api-Key: $KEY" "$URL/api/v1/sync/bootstrap" | jq -e '.purchaseOrders | length == 3'
+          echo "Through the tunnel with the key deploy.sh printed: works"
 
       - name: Logs
         if: always()
