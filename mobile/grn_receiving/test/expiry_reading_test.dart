@@ -65,4 +65,18 @@ void main() {
     expect(withServer.date, const Ymd(2027, 5, 12));
     expect(withServer.disagree, isFalse);
   });
+
+  test('failures keep their reason for the screen', () {
+    final phone = ExpiryReading(
+      deviceText: '',
+      device: ExpiryParser.parse('', const ParseOptions(today: today)),
+      server: null,
+      minConfidence: 0.7,
+      phoneError: 'PlatformException(...)',
+    );
+    final r = phone.withServer(null, const Duration(seconds: 1), error: 'Access key refused');
+
+    expect(r.phoneError, 'PlatformException(...)');
+    expect(r.serverError, 'Access key refused');
+  });
 }

@@ -23,6 +23,8 @@ class ExpiryReading {
     required this.minConfidence,
     this.phoneTime,
     this.serverTime,
+    this.phoneError,
+    this.serverError,
   });
 
   final String deviceText;
@@ -36,13 +38,19 @@ class ExpiryReading {
   final Duration? phoneTime;
   final Duration? serverTime;
 
-  ExpiryReading withServer(ScanResult? server, Duration serverTime) => ExpiryReading(
+  /// Why a reading failed, shown on screen so the cause can be reported.
+  final String? phoneError;
+  final String? serverError;
+
+  ExpiryReading withServer(ScanResult? server, Duration serverTime, {String? error}) => ExpiryReading(
         deviceText: deviceText,
         device: device,
         server: server,
         minConfidence: minConfidence,
         phoneTime: phoneTime,
         serverTime: serverTime,
+        phoneError: phoneError,
+        serverError: error,
       );
 
   /// Phone and server both read a date, and the dates differ.
@@ -134,10 +142,12 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     // 1. On the phone: works without a network, usually in well under a second.
     final phoneClock = Stopwatch()..start();
     var text = '';
+    String? phoneError;
     try {
       text = await services.textReader.readText(path);
-    } catch (_) {
+    } catch (e) {
       text = ''; // the server can still read the photo
+      phoneError = _short(e);
     }
     final device = ExpiryParser.parse(
       text,
@@ -159,6 +169,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         server: null,
         minConfidence: data.minConfidence,
         phoneTime: phoneClock.elapsed,
+        phoneError: phoneError,
       );
     });
 
@@ -172,6 +183,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       Services services, String scanId, String path, String supplierId, String itemId, String deviceText) async {
     final serverClock = Stopwatch()..start();
     ScanResult? server;
+    String? error;
     final api = services.api();
     try {
       server = await api.uploadScan(
@@ -182,10 +194,13 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         deviceText: deviceText,
         timeout: const Duration(seconds: 20),
       );
-    } on OfflineException {
-      server = null;
-    } on ApiException {
-      server = null; // the sync will send the photo again and report the error
+    } on OfflineException catch (e) {
+      error = '${e.message} (${services.settings.serverUrl})';
+    } on ApiException catch (e) {
+      // The sync will send the photo again; show why it failed now.
+      error = e.isAccessDenied ? 'Access key refused: check it in Settings' : _short(e);
+    } catch (e) {
+      error = _short(e);
     } finally {
       api.close();
     }
@@ -195,8 +210,13 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     setState(() {
       _serverPending = false;
       _uploaded = server != null;
-      _result = _result!.withServer(server, serverClock.elapsed);
+      _result = _result!.withServer(server, serverClock.elapsed, error: error);
     });
+  }
+
+  static String _short(Object e) {
+    final text = e.toString();
+    return text.length > 200 ? '${text.substring(0, 200)}…' : text;
   }
 
   /// Saves this photo as one carton, then opens the camera for the next carton.
@@ -347,7 +367,11 @@ class _ReadingCard extends StatelessWidget {
       if (reading.serverTime != null)
         reading.server == null ? 'Server not reached' : 'Server ${_seconds(reading.serverTime!)}',
     ];
-    return Row(
+    final errors = [
+      if (reading.phoneError != null) 'Phone reading failed: ${reading.phoneError}',
+      if (reading.serverError != null) 'Server: ${reading.serverError}',
+    ];
+    final row = Row(
       children: [
         if (serverPending) ...[
           const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -356,6 +380,14 @@ class _ReadingCard extends StatelessWidget {
           const SizedBox(width: 8),
         ],
         Expanded(child: Text(parts.join(' · '), style: theme.textTheme.bodySmall)),
+      ],
+    );
+    if (errors.isEmpty) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        row,
+        for (final e in errors) SelectableText(e, style: TextStyle(fontSize: 12, color: Colors.red.shade800)),
       ],
     );
   }
