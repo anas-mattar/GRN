@@ -175,4 +175,49 @@ public class ExpiryParserTests
         Assert.Null(r.ExpiryDate);
         Assert.Equal(0, r.Confidence);
     }
+
+    // Real carton (Snickers): labels as column headings, dates on the line below in the same order.
+    [Theory]
+    [InlineData("BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT15/08/2027 16/08/2026 18:05")]
+    [InlineData("BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY) LOT15/08/2027 16/08/2026 18:05")]
+    [InlineData("BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nL0T15/08/2027\n16/08/2026\n18:05")]
+    // What the server OCR actually read from the photo: the two dates run together.
+    [InlineData("SNICKER\nPEANUTS, CARAMEL AND SOFT NOUGAT COVERED IN MILK CHO\n8 x(24x 51gBARS)\nBEST BEFORE (DD/MM/YYYY)/PRODUCTION DATE (DD/MM/YYYY)\nLOT15/08/202716/08/2026 18:05")]
+    public void Column_headings_with_dates_below(string text)
+    {
+        var r = ExpiryParser.Parse(text, new ParseOptions { Today = Today, ShelfLifeDays = 730 });
+
+        Assert.Equal(D(2027, 8, 15), r.ExpiryDate);
+        Assert.Equal(D(2026, 8, 16), r.ManufactureDate);
+        Assert.NotEqual(ExpiryOrigin.DerivedFromManufacture, r.Origin);
+        Assert.False(r.AmbiguousOrder); // the carton prints DD/MM/YYYY
+    }
+
+    [Fact]
+    public void Headings_matched_to_dates_in_order()
+    {
+        var r = ExpiryParser.Parse("MFG DATE   EXP DATE\n01/06/2026 01/06/2028", Dmy(shelfLife: 365));
+
+        Assert.Equal(D(2028, 6, 1), r.ExpiryDate);
+        Assert.Equal(D(2026, 6, 1), r.ManufactureDate);
+        Assert.Equal(ExpiryOrigin.Printed, r.Origin);
+    }
+
+    [Fact]
+    public void Swapped_labels_are_corrected()
+    {
+        var r = ExpiryParser.Parse("BEST BEFORE / PRODUCTION DATE\n16/08/2026 15/08/2027", Dmy(shelfLife: 730));
+
+        Assert.Equal(D(2027, 8, 15), r.ExpiryDate);
+        Assert.Equal(D(2026, 8, 16), r.ManufactureDate);
+    }
+
+    [Fact]
+    public void A_future_manufacture_date_is_not_used_to_derive_expiry()
+    {
+        var r = ExpiryParser.Parse("MFG 15/08/2027", Dmy(shelfLife: 730));
+
+        Assert.NotEqual(D(2029, 8, 14), r.ExpiryDate);
+        Assert.Null(r.ManufactureDate);
+    }
 }

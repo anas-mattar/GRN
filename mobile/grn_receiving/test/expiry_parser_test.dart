@@ -145,4 +145,41 @@ void main() {
       expect(r.confidence, 0);
     });
   }
+
+  // Real carton (Snickers): labels as column headings, dates on the line below in the same order.
+  for (final text in [
+    'BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT15/08/2027 16/08/2026 18:05',
+    'BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY) LOT15/08/2027 16/08/2026 18:05',
+    'BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nL0T15/08/2027\n16/08/2026\n18:05',
+    // What the server OCR actually read from the photo: the two dates run together.
+    'SNICKER\nPEANUTS, CARAMEL AND SOFT NOUGAT COVERED IN MILK CHO\n8 x(24x 51gBARS)\n'
+        'BEST BEFORE (DD/MM/YYYY)/PRODUCTION DATE (DD/MM/YYYY)\nLOT15/08/202716/08/2026 18:05',
+  ]) {
+    test('column headings with dates below: ${text.replaceAll('\n', ' | ')}', () {
+      final r = ExpiryParser.parse(text, const ParseOptions(today: today, shelfLifeDays: 730));
+      expect(r.expiryDate, const Ymd(2027, 8, 15));
+      expect(r.manufactureDate, const Ymd(2026, 8, 16));
+      expect(r.origin, isNot(ExpiryOrigin.derivedFromManufacture));
+      expect(r.ambiguousOrder, isFalse);
+    });
+  }
+
+  test('headings matched to dates in order', () {
+    final r = ExpiryParser.parse('MFG DATE   EXP DATE\n01/06/2026 01/06/2028', dmy(365));
+    expect(r.expiryDate, const Ymd(2028, 6, 1));
+    expect(r.manufactureDate, const Ymd(2026, 6, 1));
+    expect(r.origin, ExpiryOrigin.printed);
+  });
+
+  test('swapped labels are corrected', () {
+    final r = ExpiryParser.parse('BEST BEFORE / PRODUCTION DATE\n16/08/2026 15/08/2027', dmy(730));
+    expect(r.expiryDate, const Ymd(2027, 8, 15));
+    expect(r.manufactureDate, const Ymd(2026, 8, 16));
+  });
+
+  test('a future manufacture date is not used to derive expiry', () {
+    final r = ExpiryParser.parse('MFG 15/08/2027', dmy(730));
+    expect(r.expiryDate, isNot(const Ymd(2029, 8, 14)));
+    expect(r.manufactureDate, isNull);
+  });
 }

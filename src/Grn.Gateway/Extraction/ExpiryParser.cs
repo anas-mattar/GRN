@@ -128,6 +128,8 @@ public static class ExpiryParser
 
         var keywords = FindKeywords(s);
         var raw = FindDates(s, order, options.Today);
+        var headerLabels = HeaderLabels(s, keywords, raw);
+        if (headerLabels.Count > 0) notes.Add("Labels printed as column headings were matched to the dates below them in order.");
 
         // Assign each date the closest keyword before it, without crossing another date.
         var candidates = new List<DateCandidate>();
@@ -135,11 +137,13 @@ public static class ExpiryParser
         foreach (var r in raw.OrderBy(r => r.Index))
         {
             var windowStart = Math.Max(previousEnd, r.Index - LabelWindow);
-            var label = keywords
-                .Where(k => k.End <= r.Index && k.End >= windowStart && k.Start >= windowStart)
-                .OrderByDescending(k => k.End)
-                .Select(k => k.Label)
-                .FirstOrDefault(DateLabel.None);
+            var label = headerLabels.TryGetValue(r.Index, out var heading)
+                ? heading
+                : keywords
+                    .Where(k => k.End <= r.Index && k.End >= windowStart && k.Start >= windowStart)
+                    .OrderByDescending(k => k.End)
+                    .Select(k => k.Label)
+                    .FirstOrDefault(DateLabel.None);
             previousEnd = r.Index + r.Length;
             if (r.NeedsLabel && label == DateLabel.None) continue;
             candidates.Add(new DateCandidate(r.Date, label, r.Precision, r.Text, r.Ambiguous && !orderKnown, r.Index));
@@ -150,6 +154,7 @@ public static class ExpiryParser
 
     private static ParsedExpiry Choose(List<DateCandidate> candidates, ParseOptions options, bool orderKnown, List<string> notes)
     {
+        candidates = CheckLabels(candidates, options.Today, notes);
         var expiry = candidates.Where(c => c.Label == DateLabel.Expiry).ToList();
         var manufacture = candidates.Where(c => c.Label == DateLabel.Manufacture).ToList();
         var unlabeled = candidates.Where(c => c.Label == DateLabel.None).ToList();
@@ -254,6 +259,71 @@ public static class ExpiryParser
 
         return new ParsedExpiry(expiryDate, precision, origin, mfgDate,
             Math.Round(Math.Clamp(confidence, 0.05, 1), 2), ambiguous, candidates, notes);
+    }
+
+    /// <summary>
+    /// Fixes labels that cannot be right: an expiry before the manufacture date means the two were swapped,
+    /// and a manufacture date in the future is not a manufacture date.
+    /// </summary>
+    private static List<DateCandidate> CheckLabels(List<DateCandidate> candidates, DateOnly today, List<string> notes)
+    {
+        var expiry = candidates.FirstOrDefault(c => c.Label == DateLabel.Expiry);
+        var manufacture = candidates.FirstOrDefault(c => c.Label == DateLabel.Manufacture);
+        if (expiry is not null && manufacture is not null && expiry.Date < manufacture.AsManufactureDate)
+        {
+            notes.Add("The expiry date was earlier than the manufacture date: the two labels were swapped.");
+            candidates = candidates.Select(c =>
+                c == expiry ? c with { Label = DateLabel.Manufacture } :
+                c == manufacture ? c with { Label = DateLabel.Expiry } : c).ToList();
+        }
+
+        var latestPossibleManufacture = today.AddDays(2); // allow for time zones and printing ahead
+        if (candidates.Any(c => c.Label == DateLabel.Manufacture && c.AsManufactureDate > latestPossibleManufacture))
+        {
+            notes.Add("A date labeled as manufacture is in the future, so it was not treated as a manufacture date.");
+            candidates = candidates.Select(c =>
+                c.Label == DateLabel.Manufacture && c.AsManufactureDate > latestPossibleManufacture
+                    ? c with { Label = DateLabel.None } : c).ToList();
+        }
+        return candidates;
+    }
+
+    /// <summary>
+    /// Labels printed as column headings, e.g. "BEST BEFORE / PRODUCTION DATE" with "15/08/2027 16/08/2026" on the
+    /// next line: the n-th label belongs to the n-th date. Returns the label for each such date, by its position.
+    /// </summary>
+    private static Dictionary<int, DateLabel> HeaderLabels(string s, List<Keyword> keywords, List<RawDate> raw)
+    {
+        var result = new Dictionary<int, DateLabel>();
+        var lines = new List<(int Start, int End)>();
+        var start = 0;
+        for (var i = 0; i <= s.Length; i++)
+        {
+            if (i == s.Length || s[i] == '\n')
+            {
+                lines.Add((start, i));
+                start = i + 1;
+            }
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var (ls, le) = lines[i];
+            var headings = keywords.Where(k => k.Start >= ls && k.End <= le).OrderBy(k => k.Start).ToList();
+            if (headings.Count < 2 || raw.Any(r => r.Index >= ls && r.Index < le)) continue;
+
+            for (var j = i + 1; j < lines.Count; j++)
+            {
+                var (ns, ne) = lines[j];
+                if (string.IsNullOrWhiteSpace(s[ns..ne])) continue;
+                if (keywords.Any(k => k.Start >= ns && k.End <= ne)) break; // the dates have their own labels
+                var dates = raw.Where(r => r.Index >= ns && r.Index < ne && !r.NeedsLabel).OrderBy(r => r.Index).ToList();
+                if (dates.Count < 2) break;
+                for (var k = 0; k < Math.Min(headings.Count, dates.Count); k++) result[dates[k].Index] = headings[k].Label;
+                break;
+            }
+        }
+        return result;
     }
 
     private sealed record RawDate(DateOnly Date, DatePrecision Precision, string Text, bool Ambiguous, int Index, int Length, bool NeedsLabel);
@@ -364,6 +434,8 @@ public static class ExpiryParser
         var s = text.ToUpperInvariant().Replace('\r', '\n').Replace('\\', '/');
         s = Regex.Replace(s, @"[ \t]*([./\-])[ \t]*", "$1");
         s = Regex.Replace(s, @"[ \t]+", " ");
+        // OCR sometimes runs two dates together: "15/08/202716/08/2026" -> "15/08/2027 16/08/2026".
+        s = Regex.Replace(s, @"(\d{1,2}[./\-]\d{1,2}[./\-]20\d{2})(?=\d{1,2}[./\-]\d{1,2}[./\-]\d{2})", "$1 ");
 
         var chars = s.ToCharArray();
         for (var pass = 0; pass < 2; pass++)

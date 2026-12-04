@@ -15,6 +15,7 @@ Settings (environment variables):
 
 import os
 import queue
+import re
 import tempfile
 import time
 from contextlib import asynccontextmanager
@@ -49,7 +50,7 @@ def _create():
     return PaddleOCR(
         text_detection_model_name=det,
         text_recognition_model_name=rec,
-        # Phone photos are often taken sideways or upside down: detect 0/90/180/270 and straighten.
+        # Straightening is applied per photo in read(): only when the photo as taken has no date on it.
         use_doc_orientation_classify=True,
         use_doc_unwarping=False,
         use_textline_orientation=False,
@@ -71,10 +72,35 @@ def load():
         _loaded += 1
 
 
+_MONTHS = "JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MAC|MEI|OGO|OKT|DIS"
+_NUMERIC = re.compile(r"(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?!\d)")
+_OTHER = re.compile(rf"(?<!\d)20\d\d[./-]\d{{1,2}}[./-]\d{{1,2}}(?!\d)|(?<!\d)20\d{{6}}(?!\d)|(?:{_MONTHS})[A-Z]*[ ./-]?\d{{2,4}}(?!\d)", re.I)
+
+
+_RUN_TOGETHER = re.compile(r"(\d{1,2}[./-]\d{1,2}[./-]20\d{2})(?=\d{1,2}[./-]\d{1,2}[./-]\d{2})")
+
+
+def has_date(text):
+    """True when the text holds a plausible date, so a misread like '0/2/026' does not count."""
+    text = _RUN_TOGETHER.sub(r"\1 ", text)  # "15/08/202716/08/2026" is two dates
+    for m in _NUMERIC.finditer(text):
+        a, b, year = int(m.group(1)), int(m.group(2)), m.group(3)
+        if (len(year) == 2 or year.startswith("20")) and 1 <= a <= 31 and 1 <= b <= 31 and min(a, b) <= 12:
+            return True
+    return bool(_OTHER.search(text))
+
+
 def read(path):
     ocr = _pool.get()  # waits while every worker is busy
     try:
-        result = ocr.predict(path)[0].json["res"]
+        # Phone photos are upright almost always (the camera app rotates them). The automatic straightening can
+        # misjudge a carton (it turned an upright Snickers carton upside down), so read the photo as taken first
+        # and straighten only when no date was found.
+        result = ocr.predict(path, use_doc_orientation_classify=False)[0].json["res"]
+        if not has_date(" ".join(result["rec_texts"])):
+            straightened = ocr.predict(path, use_doc_orientation_classify=True)[0].json["res"]
+            if has_date(" ".join(straightened["rec_texts"])):
+                result = straightened
     finally:
         _pool.put(ocr)
     lines = [

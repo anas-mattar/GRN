@@ -59,6 +59,8 @@ class Ymd implements Comparable<Ymd> {
 class DateCandidate {
   const DateCandidate(this.date, this.label, this.precision, this.text, this.ambiguousOrder, this.index);
 
+  DateCandidate withLabel(DateLabel label) => DateCandidate(date, label, precision, text, ambiguousOrder, index);
+
   /// For month-only dates, the last day of the month.
   final Ymd date;
   final DateLabel label;
@@ -205,6 +207,8 @@ class ExpiryParser {
 
     final keywords = _findKeywords(s);
     final raw = _findDates(s, order, options.today)..sort((a, b) => a.index.compareTo(b.index));
+    final headerLabels = _headerLabels(s, keywords, raw);
+    if (headerLabels.isNotEmpty) notes.add('Labels printed as column headings were matched to the dates below them in order.');
 
     final candidates = <DateCandidate>[];
     var previousEnd = 0;
@@ -212,7 +216,7 @@ class ExpiryParser {
       final windowStart = previousEnd > r.index - _labelWindow ? previousEnd : r.index - _labelWindow;
       final inWindow = keywords.where((k) => k.end <= r.index && k.end >= windowStart && k.start >= windowStart).toList()
         ..sort((a, b) => b.end.compareTo(a.end));
-      final label = inWindow.isEmpty ? DateLabel.none : inWindow.first.label;
+      final label = headerLabels[r.index] ?? (inWindow.isEmpty ? DateLabel.none : inWindow.first.label);
       previousEnd = r.index + r.length;
       if (r.needsLabel && label == DateLabel.none) continue;
       candidates.add(DateCandidate(r.date, label, r.precision, r.text, r.ambiguous && !orderKnown, r.index));
@@ -222,6 +226,7 @@ class ExpiryParser {
   }
 
   static ParsedExpiry _choose(List<DateCandidate> candidates, ParseOptions options, bool orderKnown, List<String> notes) {
+    candidates = _checkLabels(candidates, options.today, notes);
     final expiry = candidates.where((c) => c.label == DateLabel.expiry).toList();
     final manufacture = candidates.where((c) => c.label == DateLabel.manufacture).toList();
     final unlabeled = candidates.where((c) => c.label == DateLabel.none).toList();
@@ -316,6 +321,69 @@ class ExpiryParser {
       candidates: candidates,
       notes: notes,
     );
+  }
+
+  /// Fixes labels that cannot be right: an expiry before the manufacture date means the two were swapped,
+  /// and a manufacture date in the future is not a manufacture date.
+  static List<DateCandidate> _checkLabels(List<DateCandidate> candidates, Ymd today, List<String> notes) {
+    final expiry = candidates.where((c) => c.label == DateLabel.expiry).firstOrNull;
+    final manufacture = candidates.where((c) => c.label == DateLabel.manufacture).firstOrNull;
+    if (expiry != null && manufacture != null && expiry.date < manufacture.asManufactureDate) {
+      notes.add('The expiry date was earlier than the manufacture date: the two labels were swapped.');
+      candidates = [
+        for (final c in candidates)
+          identical(c, expiry)
+              ? c.withLabel(DateLabel.manufacture)
+              : identical(c, manufacture)
+                  ? c.withLabel(DateLabel.expiry)
+                  : c
+      ];
+    }
+
+    final latestPossibleManufacture = today.addDays(2); // allow for time zones and printing ahead
+    if (candidates.any((c) => c.label == DateLabel.manufacture && c.asManufactureDate > latestPossibleManufacture)) {
+      notes.add('A date labeled as manufacture is in the future, so it was not treated as a manufacture date.');
+      candidates = [
+        for (final c in candidates)
+          c.label == DateLabel.manufacture && c.asManufactureDate > latestPossibleManufacture ? c.withLabel(DateLabel.none) : c
+      ];
+    }
+    return candidates;
+  }
+
+  /// Labels printed as column headings, e.g. "BEST BEFORE / PRODUCTION DATE" with "15/08/2027 16/08/2026" on the
+  /// next line: the n-th label belongs to the n-th date. Returns the label for each such date, by its position.
+  static Map<int, DateLabel> _headerLabels(String s, List<_Keyword> keywords, List<_RawDate> raw) {
+    final result = <int, DateLabel>{};
+    final lines = <(int, int)>[];
+    var start = 0;
+    for (var i = 0; i <= s.length; i++) {
+      if (i == s.length || s[i] == '\n') {
+        lines.add((start, i));
+        start = i + 1;
+      }
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      final (ls, le) = lines[i];
+      final headings = keywords.where((k) => k.start >= ls && k.end <= le).toList()
+        ..sort((a, b) => a.start.compareTo(b.start));
+      if (headings.length < 2 || raw.any((r) => r.index >= ls && r.index < le)) continue;
+
+      for (var j = i + 1; j < lines.length; j++) {
+        final (ns, ne) = lines[j];
+        if (s.substring(ns, ne).trim().isEmpty) continue;
+        if (keywords.any((k) => k.start >= ns && k.end <= ne)) break; // the dates have their own labels
+        final dates = raw.where((r) => r.index >= ns && r.index < ne && !r.needsLabel).toList()
+          ..sort((a, b) => a.index.compareTo(b.index));
+        if (dates.length < 2) break;
+        for (var k = 0; k < headings.length && k < dates.length; k++) {
+          result[dates[k].index] = headings[k].label;
+        }
+        break;
+      }
+    }
+    return result;
   }
 
   static List<_Keyword> _findKeywords(String s) => [
@@ -422,6 +490,9 @@ class ExpiryParser {
     var s = text.toUpperCase().replaceAll('\r', '\n').replaceAll('\\', '/');
     s = s.replaceAllMapped(RegExp(r'[ \t]*([./\-])[ \t]*'), (m) => m[1]!);
     s = s.replaceAll(RegExp(r'[ \t]+'), ' ');
+    // OCR sometimes runs two dates together: "15/08/202716/08/2026" -> "15/08/2027 16/08/2026".
+    s = s.replaceAllMapped(
+        RegExp(r'(\d{1,2}[./\-]\d{1,2}[./\-]20\d{2})(?=\d{1,2}[./\-]\d{1,2}[./\-]\d{2})'), (m) => '${m[1]} ');
 
     final chars = s.split('');
     for (var pass = 0; pass < 2; pass++) {
