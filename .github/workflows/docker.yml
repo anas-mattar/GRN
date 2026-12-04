@@ -1,0 +1,80 @@
+# Builds the Docker setup, runs it, and checks it end to end — including from the internet through a
+# temporary Cloudflare quick tunnel (https://<random>.trycloudflare.com).
+name: Docker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - docker-compose.yml
+      - src/**
+      - ocr-service/**
+      - .github/workflows/docker.yml
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DEVICE_KEY: ci-device-key-0123456789abcdefgh
+      SUPERVISOR_KEY: ci-supervisor-key-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build images
+        run: docker compose build
+
+      - name: Start (OCR, mock inventory, gateway)
+        run: docker compose up -d --wait gateway
+
+      - name: Check the gateway
+        run: |
+          set -eu
+          G=http://localhost:5090/api/v1
+          uuid() { cat /proc/sys/kernel/random/uuid; }
+
+          test "$(curl -s -o /dev/null -w '%{http_code}' $G/sync/bootstrap)" = 401
+          echo "No key: refused"
+
+          curl -sf -H "X-Api-Key: $DEVICE_KEY" $G/sync/bootstrap | jq -e '.purchaseOrders | length == 3'
+
+          SCAN=$(uuid)
+          curl -sf -H "X-Api-Key: $DEVICE_KEY" -F scanId=$SCAN \
+            -F image=@tools/loadtest-images/carton-oil-sideways.jpg \
+            -F supplierId=SUP-001 -F itemId=ITM-1002 $G/scans | tee /tmp/scan.json
+          jq -e '.readerStatus == "Read" and .expiryDate == "2027-05-12" and .source == "PaddleOcr"' /tmp/scan.json
+
+          curl -sf -H "X-Api-Key: $DEVICE_KEY" -H 'Content-Type: application/json' -d "{
+            \"operationId\":\"$(uuid)\",\"scanId\":\"$SCAN\",\"purchaseOrderId\":\"PO-2026-0101\",\"lineId\":2,
+            \"cartons\":1,\"confirmedExpiryDate\":\"2027-05-12\",\"confirmedSource\":\"Server\"}" $G/receipts | tee /tmp/receipt.json
+          jq -e '.status == "Posted"' /tmp/receipt.json
+
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Api-Key: $DEVICE_KEY" "$G/receipts?status=PendingReview")" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Api-Key: $SUPERVISOR_KEY" "$G/receipts?status=PendingReview")" = 200
+          echo "Review needs the supervisor key"
+
+      - name: Reach it from the internet through a Cloudflare quick tunnel
+        run: |
+          set -eu
+          docker compose --profile quick-tunnel up -d cloudflared-quick
+          URL=""
+          for i in $(seq 1 30); do
+            URL=$(docker compose --profile quick-tunnel logs cloudflared-quick 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | head -1 || true)
+            [ -n "$URL" ] && break; sleep 2
+          done
+          echo "Tunnel: $URL"
+          test -n "$URL"
+          CODE=""
+          for i in $(seq 1 40); do  # the new hostname takes a few seconds to resolve
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/v1/sync/bootstrap" || true)
+            [ "$CODE" = 401 ] && break; sleep 3
+          done
+          test "$CODE" = 401
+          echo "Through the tunnel without a key: refused"
+          curl -sf -H "X-Api-Key: $DEVICE_KEY" "$URL/api/v1/sync/bootstrap" | jq -e '.purchaseOrders | length == 3'
+          echo "Through the tunnel with the device key: works"
+
+      - name: Logs
+        if: always()
+        run: docker compose --profile quick-tunnel logs --tail 60

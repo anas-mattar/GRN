@@ -4,6 +4,7 @@ using Grn.Gateway.Data;
 using Grn.Gateway.Extraction;
 using Grn.Gateway.Inventory;
 using Grn.Gateway.Receipts;
+using Grn.Gateway.Security;
 using Grn.Gateway.Sync;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
@@ -96,7 +97,11 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 // Per-device (IP address) limits so one device cannot flood the server or the OCR service.
 builder.Services.AddRateLimiter(o =>
 {
-    static string Device(HttpContext c) => c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    // Behind Cloudflare Tunnel every request arrives from the tunnel container; the phone's real address is in
+    // the header Cloudflare adds (Security:ClientIpHeader = CF-Connecting-IP).
+    string Device(HttpContext c) =>
+        (security.ClientIpHeader is { Length: > 0 } h ? c.Request.Headers[h].FirstOrDefault() : null)
+        ?? c.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(c =>
         RateLimitPartition.GetFixedWindowLimiter(Device(c), _ => new FixedWindowRateLimiterOptions
@@ -120,7 +125,12 @@ builder.Services.AddRateLimiter(o =>
     };
 });
 
+var apiKeys = new ApiKeyValidator(security.DeviceKeys, security.SupervisorKeys);
+
 var app = builder.Build();
+if (!apiKeys.Enabled)
+    app.Logger.LogWarning("No access keys are set (Security:DeviceKeys, Security:SupervisorKeys): anyone who can " +
+                          "reach this server can use it. Set them before exposing it outside a test network.");
 
 using (var scope = app.Services.CreateScope())
 {
@@ -139,7 +149,9 @@ app.Logger.LogInformation("Server-side expiry reader: {Reader}; inventory API: {
 }, inventoryOptions.BaseUrl);
 
 app.UseCors();
-app.UseRateLimiter();
+app.UseRouting();
+app.UseRateLimiter(); // before the key check, so wrong keys are throttled too
+app.UseApiKeys(apiKeys);
 
 // Malformed JSON, missing form fields or wrong types -> the same error body as every other failure.
 app.Use(async (ctx, next) =>
@@ -160,7 +172,7 @@ app.Use(async (ctx, next) =>
     }
 });
 
-app.MapOpenApi(); // contract at /openapi/v1.json
+if (security.ExposeOpenApi) app.MapOpenApi(); // contract at /openapi/v1.json
 
 app.MapGet("/", () => Results.Ok(new
 {
@@ -259,6 +271,7 @@ api.MapGet("/scans/{scanId:guid}/image", async (Guid scanId, GatewayDb db, ScanS
             : Error(404, "IMAGE_MISSING", "The photo file is no longer on disk.");
     })
     .WithName("GetScanImage").WithTags("Scans")
+    .RequireSupervisor()
     .WithSummary("The stored photo, for supervisors reviewing a receipt.")
     .Produces(200, contentType: "image/jpeg")
     .Produces<ApiError>(404);
@@ -363,6 +376,7 @@ api.MapGet("/receipts", async (ReceiptStatus? status, string? purchaseOrderId, i
         return Results.Ok(receipts.Select(r => ReceiptResponse.From(r, scans.GetValueOrDefault(r.ScanId))).ToList());
     })
     .WithName("ListReceipts").WithTags("Receipts")
+    .RequireSupervisor()
     .WithSummary("List receipts, newest first. Use ?status=PendingReview for the supervisor's queue.")
     .Produces<List<ReceiptResponse>>();
 
@@ -375,6 +389,7 @@ api.MapPost("/receipts/{operationId:guid}/approve", async (Guid operationId, App
         return Results.Ok(ReceiptResponse.From(r, await db.Scans.FindAsync([r.ScanId], ct)));
     })
     .WithName("ApproveReceipt").WithTags("Review")
+    .RequireSupervisor()
     .WithSummary("Approve a receipt in review, optionally correcting the expiry date or cartons, and post it.")
     .Produces<ReceiptResponse>()
     .Produces<ApiError>(400)
@@ -390,6 +405,7 @@ api.MapPost("/receipts/{operationId:guid}/reject", async (Guid operationId, Reje
         return Results.Ok(ReceiptResponse.From(r, await db.Scans.FindAsync([r.ScanId], ct)));
     })
     .WithName("RejectReceipt").WithTags("Review")
+    .RequireSupervisor()
     .WithSummary("Reject a receipt in review; it is never posted to inventory.")
     .Produces<ReceiptResponse>()
     .Produces<ApiError>(404)
@@ -408,3 +424,6 @@ static IResult ReviewError(string code) => code switch
     "INVALID_CARTONS" => Error(400, code, "cartons must be greater than zero."),
     _ => Error(400, code, code)
 };
+
+/// <summary>Visible to the integration tests (WebApplicationFactory).</summary>
+public partial class Program;

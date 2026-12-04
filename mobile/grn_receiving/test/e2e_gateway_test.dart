@@ -1,5 +1,6 @@
 // End-to-end against a running Grn.Gateway + Grn.MockApi. Skipped unless GATEWAY_URL is set:
 //   GATEWAY_URL=http://localhost:5090 flutter test test/e2e_gateway_test.dart
+// Add GATEWAY_KEY=<device key> when the gateway requires access keys (as the Docker setup does).
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:uuid/uuid.dart';
 
 void main() {
   final gateway = Platform.environment['GATEWAY_URL'];
+  final key = Platform.environment['GATEWAY_KEY'];
   const uuid = Uuid();
 
   test('offline work is sent when the server is reachable again', () async {
@@ -22,7 +24,7 @@ void main() {
     await File(photo).writeAsBytes([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, ...'JFIF'.codeUnits, 0, 1, 2, 3]);
 
     var url = 'http://127.0.0.1:1'; // nothing listens here: the phone is "offline"
-    final sync = SyncService(store: store, api: () => ApiClient(url));
+    final sync = SyncService(store: store, api: () => ApiClient(url, accessKey: key));
 
     // The worker reads the date on the phone, offline, and confirms.
     const text = 'MFG 01/12/2026\nEXP 12/05/2027';

@@ -18,6 +18,9 @@ class ApiException implements Exception {
   /// 5xx, 408 and 429: the same request may succeed later.
   bool get isTransient => statusCode >= 500 || statusCode == 408 || statusCode == 429;
 
+  /// 401/403: the access key is missing or wrong. Nothing will work until it is fixed in settings.
+  bool get isAccessDenied => statusCode == 401 || statusCode == 403;
+
   @override
   String toString() => '$code ($statusCode): $message';
 }
@@ -33,16 +36,22 @@ class OfflineException implements Exception {
 }
 
 class ApiClient {
-  ApiClient(this.baseUrl, {http.Client? client}) : _http = client ?? http.Client();
+  ApiClient(this.baseUrl, {this.accessKey, http.Client? client}) : _http = client ?? http.Client();
 
   final String baseUrl;
+
+  /// Sent as X-Api-Key on every request when the server requires keys.
+  final String? accessKey;
   final http.Client _http;
+
+  Map<String, String> get _auth =>
+      accessKey == null || accessKey!.isEmpty ? const {} : {'X-Api-Key': accessKey!};
 
   Uri _uri(String path) => Uri.parse('${baseUrl.replaceAll(RegExp(r'/+$'), '')}$path');
 
   /// Raw JSON so it can be cached as received; parse with [Bootstrap.fromJson].
   Future<Map<String, dynamic>> getBootstrapJson() =>
-      _json(() => _http.get(_uri('/api/v1/sync/bootstrap')), const Duration(seconds: 30));
+      _json(() => _http.get(_uri('/api/v1/sync/bootstrap'), headers: _auth), const Duration(seconds: 30));
 
   /// Uploads a photo. Idempotent on [scanId]: re-sending returns the first result.
   Future<ScanResult> uploadScan({
@@ -55,6 +64,7 @@ class ApiClient {
   }) async {
     Future<http.Response> send() async {
       final request = http.MultipartRequest('POST', _uri('/api/v1/scans'))
+        ..headers.addAll(_auth)
         ..fields['scanId'] = scanId
         ..files.add(await http.MultipartFile.fromPath('image', imagePath));
       if (supplierId != null) request.fields['supplierId'] = supplierId;
@@ -92,7 +102,7 @@ class ApiClient {
       'receivedBy': receivedBy,
     });
     return ReceiptState.fromJson(await _json(
-        () => _http.post(_uri('/api/v1/receipts'), headers: {'Content-Type': 'application/json'}, body: body),
+        () => _http.post(_uri('/api/v1/receipts'), headers: {'Content-Type': 'application/json', ..._auth}, body: body),
         const Duration(seconds: 45)));
   }
 
@@ -100,7 +110,7 @@ class ApiClient {
   Future<Map<String, ReceiptState>> getReceiptStatuses(List<String> operationIds) async {
     final response = await _send(
         () => _http.post(_uri('/api/v1/receipts/status'),
-            headers: {'Content-Type': 'application/json'}, body: jsonEncode({'operationIds': operationIds})),
+            headers: {'Content-Type': 'application/json', ..._auth}, body: jsonEncode({'operationIds': operationIds})),
         const Duration(seconds: 20));
     return {
       for (final r in jsonDecode(utf8.decode(response.bodyBytes)) as List)
@@ -109,7 +119,8 @@ class ApiClient {
   }
 
   Future<ReceiptState> getReceipt(String operationId) async =>
-      ReceiptState.fromJson(await _json(() => _http.get(_uri('/api/v1/receipts/$operationId')), const Duration(seconds: 15)));
+      ReceiptState.fromJson(
+          await _json(() => _http.get(_uri('/api/v1/receipts/$operationId'), headers: _auth), const Duration(seconds: 15)));
 
   Future<Map<String, dynamic>> _json(Future<http.Response> Function() send, Duration timeout) async {
     final response = await _send(send, timeout);

@@ -31,6 +31,9 @@ class SyncService extends ChangeNotifier {
   DateTime? lastSyncAt;
   String? lastError;
 
+  /// The server refused the access key: nothing is sent until it is corrected in settings.
+  bool accessDenied = false;
+
   bool _again = false;
 
   int get pendingCount => receipts.where((r) => !r.isFinal && r.stage != UploadStage.submitted).length;
@@ -114,6 +117,7 @@ class SyncService extends ChangeNotifier {
         bootstrapFetchedAt = DateTime.now();
       }
       online = true;
+      accessDenied = false;
       lastError = null;
       lastSyncAt = DateTime.now();
       await _cleanupPhotos();
@@ -122,6 +126,7 @@ class SyncService extends ChangeNotifier {
       lastError = e.message;
     } on ApiException catch (e) {
       online = true;
+      accessDenied = e.isAccessDenied;
       lastError = e.toString();
     } finally {
       api.close();
@@ -162,6 +167,8 @@ class SyncService extends ChangeNotifier {
       }
 
     } on ApiException catch (e) {
+      // A wrong key is not this receipt's fault: stop the pass and keep everything queued.
+      if (e.isAccessDenied) rethrow;
       if (e.isTransient) {
         r.attempts++;
         r.lastError = e.toString();

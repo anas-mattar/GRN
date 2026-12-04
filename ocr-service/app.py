@@ -30,13 +30,13 @@ MODELS = {
     "medium": ("PP-OCRv6_medium_det", "PP-OCRv6_medium_rec"),
     "mobile": ("PP-OCRv5_mobile_det", "en_PP-OCRv5_mobile_rec"),
 }
-MODEL = os.environ.get("GRN_OCR_MODEL", "medium").lower()
-MAX_BYTES = int(os.environ.get("GRN_OCR_MAX_BYTES", str(10 * 1024 * 1024)))
+MODEL = (os.environ.get("GRN_OCR_MODEL") or "medium").lower()
+MAX_BYTES = int(os.environ.get("GRN_OCR_MAX_BYTES") or 10 * 1024 * 1024)
 CORES = os.cpu_count() or 1
-WORKERS = max(1, int(os.environ.get("GRN_OCR_WORKERS", str(max(1, CORES // 4)))))
+WORKERS = max(1, int(os.environ.get("GRN_OCR_WORKERS") or max(1, CORES // 4)))
 # Split the cores between workers so they do not fight over the same CPUs.
 THREADS = max(1, CORES // WORKERS)
-DET_SIZE = int(os.environ.get("GRN_OCR_DET_SIZE", "960"))
+DET_SIZE = int(os.environ.get("GRN_OCR_DET_SIZE") or 960)
 
 # Pool of loaded pipelines. One pipeline is not safe to call from several threads at once, so each
 # request borrows one; with several, photos from different workers are read in parallel.

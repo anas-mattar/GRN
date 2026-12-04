@@ -125,6 +125,16 @@ class SyncBanner extends StatelessWidget {
       listenable: sync,
       builder: (context, _) {
         final color = sync.online ? Colors.green.shade50 : Colors.orange.shade50;
+        if (sync.accessDenied) {
+          return Material(
+            color: Colors.red.shade50,
+            child: const ListTile(
+              dense: true,
+              leading: Icon(Icons.key_off_outlined, color: Colors.red),
+              title: Text('The server refused the access key. Check it in Settings; work stays saved on the phone.'),
+            ),
+          );
+        }
         final parts = <String>[
           sync.online ? 'Online' : 'Offline: work is saved on the phone and sent later',
           if (sync.pendingCount > 0) '${sync.pendingCount} waiting to send',

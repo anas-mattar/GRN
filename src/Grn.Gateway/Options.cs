@@ -95,6 +95,24 @@ public sealed class SecurityOptions
 
     /// <summary>Photo uploads per minute from one device: one carton every 2 seconds is 30.</summary>
     public int ScansPerMinute { get; set; } = 60;
+
+    /// <summary>
+    /// Keys for the phones (X-Api-Key header). When neither list has a key, the API is open: development only.
+    /// Generate keys with deploy\new-key.ps1; never commit them.
+    /// </summary>
+    public string[] DeviceKeys { get; set; } = [];
+
+    /// <summary>Keys that also allow approving, rejecting and browsing receipts and photos.</summary>
+    public string[] SupervisorKeys { get; set; } = [];
+
+    /// <summary>
+    /// Header holding the caller's real IP address when behind a proxy, e.g. CF-Connecting-IP behind
+    /// Cloudflare Tunnel. Leave empty when phones connect directly, or the header could be forged.
+    /// </summary>
+    public string? ClientIpHeader { get; set; }
+
+    /// <summary>Serve the API description at /openapi/v1.json.</summary>
+    public bool ExposeOpenApi { get; set; } = true;
 }
 
 public sealed class WorkerOptions

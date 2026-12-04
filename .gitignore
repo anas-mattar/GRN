@@ -7,3 +7,4 @@ _to_delete/
 mobile/grn_receiving/ios/MLKitBundles/
 ocr-service/.venv/
 __pycache__/
+.env

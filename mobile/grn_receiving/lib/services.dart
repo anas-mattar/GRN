@@ -33,6 +33,10 @@ class Settings {
   String get workerName => _prefs.getString('workerName') ?? '';
   set workerName(String v) => _prefs.setString('workerName', v.trim());
 
+  /// The device access key given by the administrator (empty when the server has no keys).
+  String get accessKey => _prefs.getString('accessKey') ?? '';
+  set accessKey(String v) => _prefs.setString('accessKey', v.trim());
+
   bool get isConfigured => _prefs.containsKey('serverUrl') && workerName.isNotEmpty;
 }
 
@@ -48,7 +52,7 @@ class Services {
   late final SyncService sync;
 
   /// A client for the current server address (it can change in settings).
-  ApiClient api() => ApiClient(settings.serverUrl);
+  ApiClient api() => ApiClient(settings.serverUrl, accessKey: settings.accessKey);
 }
 
 class ServicesScope extends InheritedWidget {

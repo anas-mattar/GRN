@@ -223,4 +223,23 @@ void main() {
     r = (await store.receipts()).single;
     expect(r.isFinal, isTrue);
   });
+
+  test('a refused access key keeps receipts queued and is reported', () async {
+    String? sentKey;
+    final sync = SyncService(
+      store: store,
+      api: () => ApiClient('http://server', accessKey: 'wrong-key', client: MockClient((req) async {
+        sentKey = req.headers['X-Api-Key'];
+        return json(401, {'code': 'UNAUTHORIZED', 'message': 'Missing or wrong access key.'});
+      })),
+    );
+    await store.upsertReceipt(receipt());
+
+    await sync.syncNow();
+
+    expect(sentKey, 'wrong-key');
+    expect(sync.accessDenied, isTrue);
+    final r = (await store.receipts()).single;
+    expect(r.stage, UploadStage.scanPending); // not marked failed
+  });
 }

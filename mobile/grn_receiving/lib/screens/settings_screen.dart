@@ -17,6 +17,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _server;
   late final TextEditingController _worker;
+  late final TextEditingController _key;
+  bool _showKey = false;
   bool _testing = false;
   String? _testResult;
   bool _testOk = false;
@@ -27,12 +29,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final settings = ServicesScope.of(context).settings;
     _server = TextEditingController(text: settings.serverUrl);
     _worker = TextEditingController(text: settings.workerName);
+    _key = TextEditingController(text: settings.accessKey);
   }
 
   @override
   void dispose() {
     _server.dispose();
     _worker.dispose();
+    _key.dispose();
     super.dispose();
   }
 
@@ -41,7 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _testing = true;
       _testResult = null;
     });
-    final api = ApiClient(_server.text.trim());
+    final api = ApiClient(_server.text.trim(), accessKey: _key.text.trim());
     try {
       await api.getBootstrapJson();
       _testOk = true;
@@ -51,7 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _testResult = "Can't reach the server: ${e.message}";
     } on ApiException catch (e) {
       _testOk = false;
-      _testResult = 'The server returned an error: $e';
+      _testResult = e.isAccessDenied ? 'Connected, but the access key was refused.' : 'The server returned an error: $e';
     } finally {
       api.close();
       if (mounted) setState(() => _testing = false);
@@ -63,7 +67,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final services = ServicesScope.of(context);
     services.settings
       ..serverUrl = _server.text
-      ..workerName = _worker.text;
+      ..workerName = _worker.text
+      ..accessKey = _key.text;
     services.sync.syncNow();
     if (widget.firstRun) {
       Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
@@ -99,6 +104,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               controller: _worker,
               decoration: const InputDecoration(labelText: 'Your name or staff number', border: OutlineInputBorder()),
               validator: (v) => (v?.trim().isEmpty ?? true) ? 'Needed to record who received the goods' : null,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _key,
+              obscureText: !_showKey,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: 'Access key',
+                helperText: 'From your administrator. Leave empty only on a test server.',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: _showKey ? 'Hide key' : 'Show key',
+                  onPressed: () => setState(() => _showKey = !_showKey),
+                  icon: Icon(_showKey ? Icons.visibility_off : Icons.visibility),
+                ),
+              ),
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(

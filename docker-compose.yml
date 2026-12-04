@@ -1,0 +1,68 @@
+# GRN receiving system on Docker Desktop, reachable from the internet through Cloudflare Tunnel.
+#
+#   1. powershell -ExecutionPolicy Bypass -File deploy\init-env.ps1   (creates .env with new access keys)
+#   2. Put your tunnel token in .env (CLOUDFLARE_TUNNEL_TOKEN)
+#   3. docker compose --profile tunnel up -d --build
+#
+# Only the gateway is reachable: from this PC at http://localhost:5090, and from the internet through
+# the tunnel. The OCR service and the mock inventory API have no published ports.
+name: grn
+
+services:
+  ocr:
+    build: ./ocr-service
+    restart: unless-stopped
+    environment:
+      GRN_OCR_MODEL: ${GRN_OCR_MODEL:-medium}
+      GRN_OCR_WORKERS: ${GRN_OCR_WORKERS:-}
+
+  inventory-mock:
+    build: ./src/Grn.MockApi
+    restart: unless-stopped
+
+  gateway:
+    build: ./src/Grn.Gateway
+    restart: unless-stopped
+    depends_on:
+      ocr:
+        condition: service_healthy
+      inventory-mock:
+        condition: service_started
+    environment:
+      TZ: ${TZ:-Asia/Kuala_Lumpur} # "today" for expiry checks
+      Inventory__BaseUrl: ${INVENTORY_URL:-http://inventory-mock:8080}
+      PaddleOcr__BaseUrl: http://ocr:5100
+      Security__DeviceKeys__0: ${DEVICE_KEY:?Run deploy/init-env.ps1 to create .env with access keys}
+      Security__SupervisorKeys__0: ${SUPERVISOR_KEY:?Run deploy/init-env.ps1 to create .env with access keys}
+      Security__ClientIpHeader: CF-Connecting-IP
+      Security__ExposeOpenApi: "false"
+      # Empty keeps photos on this PC (local OCR). Setting it sends photos to Anthropic for reading.
+      Anthropic__ApiKey: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - gateway-data:/app/data # database and carton photos: back this up
+    ports:
+      - "127.0.0.1:5090:8080" # this PC only
+
+  # Named tunnel with your own hostname (needs a domain on Cloudflare). Start with --profile tunnel.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    restart: unless-stopped
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - gateway
+
+  # Temporary https://<random>.trycloudflare.com address, no account needed: for a quick try only.
+  # The address changes every restart. Start with --profile quick-tunnel and read it from the logs.
+  cloudflared-quick:
+    image: cloudflare/cloudflared:2026.12.0
+    restart: unless-stopped
+    profiles: [quick-tunnel]
+    command: tunnel --no-autoupdate --url http://gateway:8080
+    depends_on:
+      - gateway
+
+volumes:
+  gateway-data:
