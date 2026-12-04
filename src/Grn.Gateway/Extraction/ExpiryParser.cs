@@ -112,6 +112,21 @@ public static class ExpiryParser
     private static readonly Regex Compact6 = new(@"(?<!\d)(?<d>\d{6})(?!\d)", RegexOptions.Compiled);
 
     private const int LabelWindow = 30;
+    private const int LabelAfterWindow = 25;
+
+    /// <summary>
+    /// A label printed after its date, e.g. a sticker with "071127" above "GUNA SEBELUM". Used only when no label
+    /// comes before the date, and only when the label is not followed by a date of its own.
+    /// </summary>
+    private static DateLabel LabelAfter(RawDate r, List<Keyword> keywords, List<RawDate> raw)
+    {
+        var end = r.Index + r.Length;
+        var next = keywords.Where(k => k.Start >= end && k.Start - end <= LabelAfterWindow).OrderBy(k => k.Start).FirstOrDefault();
+        if (next is null) return DateLabel.None;
+        var dateBetween = raw.Any(d => d.Index >= end && d.Index < next.Start);
+        var ownDate = raw.Any(d => d.Index >= next.End && d.Index - next.End <= LabelAfterWindow);
+        return dateBetween || ownDate ? DateLabel.None : next.Label;
+    }
 
     public static ParsedExpiry Parse(string? text, ParseOptions options)
     {
@@ -144,6 +159,7 @@ public static class ExpiryParser
                     .OrderByDescending(k => k.End)
                     .Select(k => k.Label)
                     .FirstOrDefault(DateLabel.None);
+            if (label == DateLabel.None) label = LabelAfter(r, keywords, raw);
             previousEnd = r.Index + r.Length;
             if (r.NeedsLabel && label == DateLabel.None) continue;
             candidates.Add(new DateCandidate(r.Date, label, r.Precision, r.Text, r.Ambiguous && !orderKnown, r.Index));
@@ -312,12 +328,14 @@ public static class ExpiryParser
             var headings = keywords.Where(k => k.Start >= ls && k.End <= le).OrderBy(k => k.Start).ToList();
             if (headings.Count < 2 || raw.Any(r => r.Index >= ls && r.Index < le)) continue;
 
-            for (var j = i + 1; j < lines.Count; j++)
+            // The dates may come a line or two lower, e.g. under a "LOT ..." line.
+            for (var j = i + 1; j < lines.Count && j <= i + 3; j++)
             {
                 var (ns, ne) = lines[j];
                 if (string.IsNullOrWhiteSpace(s[ns..ne])) continue;
                 if (keywords.Any(k => k.Start >= ns && k.End <= ne)) break; // the dates have their own labels
-                var dates = raw.Where(r => r.Index >= ns && r.Index < ne && !r.NeedsLabel).OrderBy(r => r.Index).ToList();
+                var dates = raw.Where(r => r.Index >= ns && r.Index < ne).OrderBy(r => r.Index).ToList();
+                if (dates.Count == 0) continue;
                 if (dates.Count < 2) break;
                 for (var k = 0; k < Math.Min(headings.Count, dates.Count); k++) result[dates[k].Index] = headings[k].Label;
                 break;
@@ -438,6 +456,21 @@ public static class ExpiryParser
         s = Regex.Replace(s, @"(\d{1,2}[./\-]\d{1,2}[./\-]20\d{2})(?=\d{1,2}[./\-]\d{1,2}[./\-]\d{2})", "$1 ");
 
         var chars = s.ToCharArray();
+        // Digits in the word (run of non-spaces) around each position: "O4O82O27/O5O82O26A" is mostly digits.
+        var digitsInWord = new int[chars.Length];
+        for (var i = 0; i < chars.Length;)
+        {
+            if (char.IsWhiteSpace(chars[i])) { i++; continue; }
+            var j = i;
+            while (j < chars.Length && !char.IsWhiteSpace(chars[j])) j++;
+            var digits = 0;
+            for (var k = i; k < j; k++) if (char.IsAsciiDigit(chars[k])) digits++;
+            for (var k = i; k < j; k++) digitsInWord[k] = digits;
+            i = j;
+        }
+
+        static bool DigitOrSep(char x) => char.IsAsciiDigit(x) || x is '/' or '.' or '-';
+        static bool OtherLetter(char x) => char.IsAsciiLetter(x) && x is not ('O' or 'I' or 'L');
         for (var pass = 0; pass < 2; pass++)
         {
             for (var i = 0; i < chars.Length; i++)
@@ -446,9 +479,12 @@ public static class ExpiryParser
                 if (c is not ('O' or 'I' or 'L' or '|')) continue;
                 var prev = i > 0 ? chars[i - 1] : ' ';
                 var next = i < chars.Length - 1 ? chars[i + 1] : ' ';
-                static bool DigitOrSep(char x) => char.IsAsciiDigit(x) || x is '/' or '.' or '-';
-                if (DigitOrSep(prev) && DigitOrSep(next) && (char.IsAsciiDigit(prev) || char.IsAsciiDigit(next)))
-                    chars[i] = c == 'O' ? '0' : '1';
+                // Between digits ("1O/O6") or, inside a word that is mostly a number, next to a digit at its edge
+                // ("O4O82O27"). Never next to another letter, so "LOT", "OIL" and "1L" stay as they are.
+                var between = DigitOrSep(prev) && DigitOrSep(next) && (char.IsAsciiDigit(prev) || char.IsAsciiDigit(next));
+                var edgeOfNumber = digitsInWord[i] >= 4 && (char.IsAsciiDigit(prev) || char.IsAsciiDigit(next))
+                                   && !OtherLetter(prev) && !OtherLetter(next);
+                if (between || edgeOfNumber) chars[i] = c == 'O' ? '0' : '1';
             }
         }
         return new string(chars);

@@ -182,4 +182,43 @@ void main() {
     expect(r.expiryDate, isNot(const Ymd(2029, 8, 14)));
     expect(r.manufactureDate, isNull);
   });
+
+  // Real carton (M&M's): headings, then a LOT line, then two 8-digit dates.
+  for (final text in [
+    'BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\n04082027/05082026A',
+    'BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\nO4O82O27/O5O82O26A',
+    "peanut\nm&m's\nBEST BEFORE (DD/MM/YYYY)/ PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00 04082027/05082026A",
+  ]) {
+    test('headings, LOT line, compact dates: ${text.replaceAll('\n', ' | ')}', () {
+      final r = ExpiryParser.parse(text, const ParseOptions(today: today, shelfLifeDays: 365));
+      expect(r.expiryDate, const Ymd(2027, 8, 4));
+      expect(r.manufactureDate, const Ymd(2026, 8, 5));
+      expect(r.ambiguousOrder, isFalse);
+      expect(r.origin, isNot(ExpiryOrigin.derivedFromManufacture));
+    });
+  }
+
+  // Real carton (import sticker): the date, then "GUNA SEBELUM" (use before) under it.
+  for (final text in [
+    'GBACORP\n071127\nGUNA SEBELUM\n226g x 10',
+    'Diimport oleh:\nGBA CORPORATION SDN. BHD. (562820-U)\nTmn Perindustrian Bukit Rahang Utama\n'
+        '47100 Puchong, Selangor Darul Ehsan\n071127\nGUNA SEBELUM',
+  ]) {
+    test('label printed after the date: ${text.split('\n').first}', () {
+      final r = ExpiryParser.parse(text, dmy());
+      expect(r.expiryDate, const Ymd(2027, 11, 7));
+      expect(r.origin, ExpiryOrigin.printed);
+      expect(r.confidence, greaterThanOrEqualTo(0.9));
+    });
+  }
+
+  test('a label followed by its own date is not taken by the date before it', () {
+    expect(ExpiryParser.parse('01/12/2026 EXP 12/05/2027', dmy()).expiryDate, const Ymd(2027, 5, 12));
+  });
+
+  test('letters read instead of digits are fixed only inside numbers', () {
+    expect(ExpiryParser.normalize('LOT A2405'), 'LOT A2405');
+    expect(ExpiryParser.normalize('SUNFLOWER OIL 1L X 12'), 'SUNFLOWER OIL 1L X 12');
+    expect(ExpiryParser.normalize('O4O82O27/O5O82O26A'), '04082027/05082026A');
+  });
 }

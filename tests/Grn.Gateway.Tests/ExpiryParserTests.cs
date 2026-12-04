@@ -220,4 +220,49 @@ public class ExpiryParserTests
         Assert.NotEqual(D(2029, 8, 14), r.ExpiryDate);
         Assert.Null(r.ManufactureDate);
     }
+
+    // Real carton (M&M's): headings, then a LOT line, then two 8-digit dates.
+    [Theory]
+    [InlineData("BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\n04082027/05082026A")]
+    [InlineData("BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\nO4O82O27/O5O82O26A")]
+    [InlineData("peanut\nm&m's\nBEST BEFORE (DD/MM/YYYY)/ PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00 04082027/05082026A")]
+    public void Headings_then_lot_line_then_compact_dates(string text)
+    {
+        var r = ExpiryParser.Parse(text, new ParseOptions { Today = Today, ShelfLifeDays = 365 });
+
+        Assert.Equal(D(2027, 8, 4), r.ExpiryDate);
+        Assert.Equal(D(2026, 8, 5), r.ManufactureDate);
+        Assert.False(r.AmbiguousOrder);
+        Assert.NotEqual(ExpiryOrigin.DerivedFromManufacture, r.Origin);
+    }
+
+    // Real carton (import sticker): the date, then "GUNA SEBELUM" (use before) under it.
+    [Theory]
+    [InlineData("GBACORP\n071127\nGUNA SEBELUM\n226g x 10")] // as the server OCR read the photo
+    [InlineData("Diimport oleh:\nGBA CORPORATION SDN. BHD. (562820-U)\nTmn Perindustrian Bukit Rahang Utama\n47100 Puchong, Selangor Darul Ehsan\n071127\nGUNA SEBELUM")]
+    public void Label_printed_after_the_date(string text)
+    {
+        var r = ExpiryParser.Parse(text, Dmy());
+
+        Assert.Equal(D(2027, 11, 7), r.ExpiryDate);
+        Assert.Equal(ExpiryOrigin.Printed, r.Origin);
+        Assert.True(r.Confidence >= 0.9);
+    }
+
+    [Fact]
+    public void A_label_followed_by_its_own_date_is_not_taken_by_the_date_before_it()
+    {
+        var r = ExpiryParser.Parse("01/12/2026 EXP 12/05/2027", Dmy());
+
+        Assert.Equal(D(2027, 5, 12), r.ExpiryDate);
+    }
+
+    [Theory]
+    [InlineData("LOT A2405", "LOT A2405")]
+    [InlineData("SUNFLOWER OIL 1L X 12", "SUNFLOWER OIL 1L X 12")]
+    [InlineData("O4O82O27/O5O82O26A", "04082027/05082026A")]
+    public void Letters_read_instead_of_digits_are_fixed_only_inside_numbers(string text, string expected)
+    {
+        Assert.Equal(expected, ExpiryParser.Normalize(text));
+    }
 }

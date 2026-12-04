@@ -183,6 +183,20 @@ class ExpiryParser {
   static final _compact6 = RegExp(r'(?<!\d)(?<d>\d{6})(?!\d)');
 
   static const _labelWindow = 30;
+  static const _labelAfterWindow = 25;
+
+  /// A label printed after its date, e.g. a sticker with "071127" above "GUNA SEBELUM". Used only when no label
+  /// comes before the date, and only when the label is not followed by a date of its own.
+  static DateLabel _labelAfter(_RawDate r, List<_Keyword> keywords, List<_RawDate> raw) {
+    final end = r.index + r.length;
+    final after = keywords.where((k) => k.start >= end && k.start - end <= _labelAfterWindow).toList()
+      ..sort((a, b) => a.start.compareTo(b.start));
+    if (after.isEmpty) return DateLabel.none;
+    final next = after.first;
+    final dateBetween = raw.any((d) => d.index >= end && d.index < next.start);
+    final ownDate = raw.any((d) => d.index >= next.end && d.index - next.end <= _labelAfterWindow);
+    return dateBetween || ownDate ? DateLabel.none : next.label;
+  }
 
   static ParsedExpiry parse(String? text, ParseOptions options) {
     final notes = <String>[];
@@ -216,7 +230,8 @@ class ExpiryParser {
       final windowStart = previousEnd > r.index - _labelWindow ? previousEnd : r.index - _labelWindow;
       final inWindow = keywords.where((k) => k.end <= r.index && k.end >= windowStart && k.start >= windowStart).toList()
         ..sort((a, b) => b.end.compareTo(a.end));
-      final label = headerLabels[r.index] ?? (inWindow.isEmpty ? DateLabel.none : inWindow.first.label);
+      var label = headerLabels[r.index] ?? (inWindow.isEmpty ? DateLabel.none : inWindow.first.label);
+      if (label == DateLabel.none) label = _labelAfter(r, keywords, raw);
       previousEnd = r.index + r.length;
       if (r.needsLabel && label == DateLabel.none) continue;
       candidates.add(DateCandidate(r.date, label, r.precision, r.text, r.ambiguous && !orderKnown, r.index));
@@ -370,12 +385,14 @@ class ExpiryParser {
         ..sort((a, b) => a.start.compareTo(b.start));
       if (headings.length < 2 || raw.any((r) => r.index >= ls && r.index < le)) continue;
 
-      for (var j = i + 1; j < lines.length; j++) {
+      // The dates may come a line or two lower, e.g. under a "LOT ..." line.
+      for (var j = i + 1; j < lines.length && j <= i + 3; j++) {
         final (ns, ne) = lines[j];
         if (s.substring(ns, ne).trim().isEmpty) continue;
         if (keywords.any((k) => k.start >= ns && k.end <= ne)) break; // the dates have their own labels
-        final dates = raw.where((r) => r.index >= ns && r.index < ne && !r.needsLabel).toList()
+        final dates = raw.where((r) => r.index >= ns && r.index < ne).toList()
           ..sort((a, b) => a.index.compareTo(b.index));
+        if (dates.isEmpty) continue;
         if (dates.length < 2) break;
         for (var k = 0; k < headings.length && k < dates.length; k++) {
           result[dates[k].index] = headings[k].label;
@@ -485,6 +502,11 @@ class ExpiryParser {
 
   static bool _digitOrSep(String c) => _isDigit(c) || c == '/' || c == '.' || c == '-';
 
+  static bool _otherLetter(String c) {
+    final u = c.codeUnitAt(0);
+    return u >= 65 && u <= 90 && c != 'O' && c != 'I' && c != 'L';
+  }
+
   /// Upper-cases, tidies separators and fixes common OCR confusions inside numbers (O→0, I/L/|→1).
   static String normalize(String text) {
     var s = text.toUpperCase().replaceAll('\r', '\n').replaceAll('\\', '/');
@@ -495,15 +517,38 @@ class ExpiryParser {
         RegExp(r'(\d{1,2}[./\-]\d{1,2}[./\-]20\d{2})(?=\d{1,2}[./\-]\d{1,2}[./\-]\d{2})'), (m) => '${m[1]} ');
 
     final chars = s.split('');
+    // Digits in the word (run of non-spaces) around each position: "O4O82O27/O5O82O26A" is mostly digits.
+    final digitsInWord = List<int>.filled(chars.length, 0);
+    for (var i = 0; i < chars.length;) {
+      if (chars[i].trim().isEmpty) {
+        i++;
+        continue;
+      }
+      var j = i;
+      while (j < chars.length && chars[j].trim().isNotEmpty) {
+        j++;
+      }
+      final digits = chars.sublist(i, j).where(_isDigit).length;
+      for (var k = i; k < j; k++) {
+        digitsInWord[k] = digits;
+      }
+      i = j;
+    }
+
     for (var pass = 0; pass < 2; pass++) {
       for (var i = 0; i < chars.length; i++) {
         final c = chars[i];
         if (c != 'O' && c != 'I' && c != 'L' && c != '|') continue;
         final prev = i > 0 ? chars[i - 1] : ' ';
         final next = i < chars.length - 1 ? chars[i + 1] : ' ';
-        if (_digitOrSep(prev) && _digitOrSep(next) && (_isDigit(prev) || _isDigit(next))) {
-          chars[i] = c == 'O' ? '0' : '1';
-        }
+        // Between digits ("1O/O6") or, inside a word that is mostly a number, next to a digit at its edge
+        // ("O4O82O27"). Never next to another letter, so "LOT", "OIL" and "1L" stay as they are.
+        final between = _digitOrSep(prev) && _digitOrSep(next) && (_isDigit(prev) || _isDigit(next));
+        final edgeOfNumber = digitsInWord[i] >= 4 &&
+            (_isDigit(prev) || _isDigit(next)) &&
+            !_otherLetter(prev) &&
+            !_otherLetter(next);
+        if (between || edgeOfNumber) chars[i] = c == 'O' ? '0' : '1';
       }
     }
     return chars.join();
