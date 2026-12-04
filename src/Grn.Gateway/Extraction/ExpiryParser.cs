@@ -454,6 +454,8 @@ public static class ExpiryParser
         s = Regex.Replace(s, @"[ \t]+", " ");
         // OCR sometimes runs two dates together: "15/08/202716/08/2026" -> "15/08/2027 16/08/2026".
         s = Regex.Replace(s, @"(\d{1,2}[./\-]\d{1,2}[./\-]20\d{2})(?=\d{1,2}[./\-]\d{1,2}[./\-]\d{2})", "$1 ");
+        // ...or reads the slash between two compact dates as a 1 or 7: "04082027105082026A" -> "04082027/05082026A".
+        s = Regex.Replace(s, @"(?<!\d)([0-3]\d[01]\d20\d{2})[17]([0-3]\d[01]\d20\d{2})(?!\d)", "$1/$2");
 
         var chars = s.ToCharArray();
         // Digits in the word (run of non-spaces) around each position: "O4O82O27/O5O82O26A" is mostly digits.

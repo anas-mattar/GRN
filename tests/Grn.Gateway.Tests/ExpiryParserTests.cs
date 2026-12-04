@@ -226,6 +226,7 @@ public class ExpiryParserTests
     [InlineData("BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\n04082027/05082026A")]
     [InlineData("BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\nO4O82O27/O5O82O26A")]
     [InlineData("peanut\nm&m's\nBEST BEFORE (DD/MM/YYYY)/ PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00 04082027/05082026A")]
+    [InlineData("peanut\nm&m's\nBEFORE (DD/MM/YYYY)/PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA0O\n04082027105082026A\nFrench's")] // real app photo, server OCR
     public void Headings_then_lot_line_then_compact_dates(string text)
     {
         var r = ExpiryParser.Parse(text, new ParseOptions { Today = Today, ShelfLifeDays = 365 });

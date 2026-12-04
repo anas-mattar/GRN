@@ -16,6 +16,7 @@ Settings (environment variables):
 import os
 import queue
 import re
+import statistics
 import tempfile
 import time
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
 from fastapi import FastAPI, File, HTTPException, UploadFile  # noqa: E402
 from paddleocr import PaddleOCR  # noqa: E402
+from PIL import Image, ImageOps  # noqa: E402
 
 MODELS = {
     "medium": ("PP-OCRv6_medium_det", "PP-OCRv6_medium_rec"),
@@ -80,17 +82,61 @@ _OTHER = re.compile(rf"(?<!\d)20\d\d[./-]\d{{1,2}}[./-]\d{{1,2}}(?!\d)|(?<!\d)20
 
 
 _RUN_TOGETHER = re.compile(r"(\d{1,2}[./-]\d{1,2}[./-]20\d{2})(?=\d{1,2}[./-]\d{1,2}[./-]\d{2})")
+_SLASH_AS_DIGIT = re.compile(r"(?<!\d)([0-3]\d[01]\d20\d{2})[17]([0-3]\d[01]\d20\d{2})(?!\d)")
 
 
 def has_date(text):
     """True when the text holds a plausible date, so a misread like '0/2/026' does not count."""
     text = _RUN_TOGETHER.sub(r"\1 ", text)  # "15/08/202716/08/2026" is two dates
+    text = _SLASH_AS_DIGIT.sub(r"\1/\2", text)  # "04082027105082026A": the slash read as a 1
     for pattern in (_NUMERIC, _COMPACT):
         for m in pattern.finditer(text):
             a, b, year = int(m.group(1)), int(m.group(2)), m.group(3)
             if (len(year) == 2 or year.startswith("20")) and 1 <= a <= 31 and 1 <= b <= 31 and min(a, b) <= 12:
                 return True
     return bool(_OTHER.search(text))
+
+
+def _split_merged_lines(ocr, path, result):
+    """
+    Dot-matrix codes are often printed as two lines very close together (e.g. "LOT 632CZHUA00" over
+    "04082027/05082026A"). The detector can box them as one line, which then reads as nonsense like
+    "04T82632CZHU2026A". Such a box is about twice as tall as a normal line, holds digits but no valid date:
+    cut it in two and read each half on its own.
+    """
+    texts, scores, boxes = list(result["rec_texts"]), list(result["rec_scores"]), result.get("rec_boxes")
+    if boxes is None or len(boxes) < 2:
+        return texts, scores
+    heights = [b[3] - b[1] for b in boxes]
+    typical = statistics.median(heights)
+    image = None
+    out_texts, out_scores = [], []
+    for text, score, box, height in zip(texts, scores, boxes, heights):
+        digits = sum(ch.isdigit() for ch in text)
+        if height >= 1.5 * typical and digits >= 4 and not has_date(text):
+            if image is None:
+                image = ImageOps.exif_transpose(Image.open(path)).convert("RGB")  # same orientation as the boxes
+            x1, y1, x2, y2 = (int(v) for v in box)
+            pad = (y2 - y1) // 2  # the merged box often clips the first and last characters
+            x1, x2 = max(0, x1 - pad), min(image.width, x2 + pad)
+            middle = (y1 + y2) // 2
+            halves = []
+            for top, bottom in ((y1, middle + 4), (middle - 4, y2)):
+                fd, crop_path = tempfile.mkstemp(suffix=".jpg")
+                os.close(fd)
+                try:
+                    image.crop((x1, top, x2, bottom)).save(crop_path, quality=95)
+                    part = ocr.predict(crop_path, use_doc_orientation_classify=False)[0].json["res"]
+                    halves += list(zip(part["rec_texts"], part["rec_scores"]))
+                finally:
+                    os.remove(crop_path)
+            if has_date(" ".join(t for t, _ in halves)):
+                out_texts += [t for t, _ in halves]
+                out_scores += [s for _, s in halves]
+                continue
+        out_texts.append(text)
+        out_scores.append(score)
+    return out_texts, out_scores
 
 
 def read(path):
@@ -108,11 +154,12 @@ def read(path):
             straightened = ocr.predict(path, use_doc_orientation_classify=True)[0].json["res"]
             if has_date(" ".join(straightened["rec_texts"])):
                 result = straightened
+        texts, scores = _split_merged_lines(ocr, path, result)
     finally:
         _pool.put(ocr)
     lines = [
         {"text": text, "confidence": round(float(score), 4)}
-        for text, score in zip(result["rec_texts"], result["rec_scores"])
+        for text, score in zip(texts, scores)
         if text.strip()
     ]
     angle = (result.get("doc_preprocessor_res") or {}).get("angle")
