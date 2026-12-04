@@ -15,6 +15,12 @@ public sealed class ScanService(
     TimeProvider clock,
     ILogger<ScanService> log)
 {
+    // Striped locks: two uploads of the same photo at the same moment (the app's background check and its
+    // sync) are handled one after the other, so the second gets the first one's result.
+    private static readonly SemaphoreSlim[] Locks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    public static SemaphoreSlim LockFor(Guid scanId) => Locks[(scanId.GetHashCode() & int.MaxValue) % Locks.Length];
+
     private static readonly Dictionary<string, string> Extensions = new()
     {
         ["image/jpeg"] = ".jpg",
@@ -93,9 +99,12 @@ public sealed class ScanService(
 
         var request = new ReadRequest(FullImagePath(scan), scan.ContentType, scan.DeviceText, BuildParseOptions(scan.SupplierId, shelfLife));
         ReadResult result;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             result = await reader.ReadAsync(request, ct);
+            log.LogInformation("Scan {ScanId} read by {Source} in {Ms} ms: {Status} {Expiry}",
+                scan.ScanId, result.Source, timer.ElapsedMilliseconds, result.Status, result.Reading?.ExpiryDate);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

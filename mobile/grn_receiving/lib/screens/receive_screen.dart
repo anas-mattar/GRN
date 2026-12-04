@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
@@ -20,14 +21,33 @@ class ExpiryReading {
     required this.device,
     required this.server,
     required this.minConfidence,
+    this.phoneTime,
+    this.serverTime,
   });
 
   final String deviceText;
   final ParsedExpiry device;
 
-  /// Null when the server could not be reached in time (offline).
+  /// Null until the server answers (it is asked in the background), or when it cannot be reached.
   final ScanResult? server;
   final double minConfidence;
+
+  /// How long each reading took, shown on screen so slow steps can be spotted.
+  final Duration? phoneTime;
+  final Duration? serverTime;
+
+  ExpiryReading withServer(ScanResult? server, Duration serverTime) => ExpiryReading(
+        deviceText: deviceText,
+        device: device,
+        server: server,
+        minConfidence: minConfidence,
+        phoneTime: phoneTime,
+        serverTime: serverTime,
+      );
+
+  /// Phone and server both read a date, and the dates differ.
+  bool get disagree =>
+      server?.isRead == true && device.expiryDate != null && server!.expiryDate != device.expiryDate;
 
   /// The server's reading wins when it has one; otherwise the phone's.
   Ymd? get date => server?.isRead == true ? server!.expiryDate : device.expiryDate;
@@ -38,9 +58,11 @@ class ExpiryReading {
       server?.isRead == true ? DatePrecision.day : (device.precision ?? DatePrecision.day);
 
   /// The worker should look again at the carton (or retake the photo) before confirming.
-  bool get needsAttention => server?.isRead == true
-      ? server!.needsAttention
-      : (device.expiryDate == null || device.ambiguousOrder || device.confidence < minConfidence);
+  bool get needsAttention =>
+      disagree ||
+      (server?.isRead == true
+          ? server!.needsAttention
+          : (device.expiryDate == null || device.ambiguousOrder || device.confidence < minConfidence));
 
   bool get derived =>
       server?.isRead == true ? server!.expiryOrigin == 'DerivedFromManufacture' : device.origin == ExpiryOrigin.derivedFromManufacture;
@@ -65,6 +87,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   DateTime? _capturedAt;
   bool _reading = false;
   bool _uploaded = false;
+  bool _serverPending = false;
   bool _saving = false;
   ExpiryReading? _result;
   int _savedCount = 0;
@@ -104,10 +127,12 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       _capturedAt = DateTime.now();
       _reading = true;
       _uploaded = false;
+      _serverPending = false;
       _result = null;
     });
 
-    // 1. On the phone: works without a network.
+    // 1. On the phone: works without a network, usually in well under a second.
+    final phoneClock = Stopwatch()..start();
     var text = '';
     try {
       text = await services.textReader.readText(path);
@@ -124,19 +149,39 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       ),
     );
 
-    // 2. On the server, when it answers quickly; otherwise carry on with the phone's reading.
+    if (!mounted || _scanId != scanId) return;
+    setState(() {
+      _reading = false;
+      _serverPending = true;
+      _result = ExpiryReading(
+        deviceText: text,
+        device: device,
+        server: null,
+        minConfidence: data.minConfidence,
+        phoneTime: phoneClock.elapsed,
+      );
+    });
+
+    // 2. The server checks the same photo in the background: the worker can confirm without waiting.
+    // If it answers first, its reading replaces the phone's; if later, it still compares them when the
+    // carton is submitted and sends any difference to a supervisor.
+    unawaited(_checkWithServer(services, scanId, path, po.supplierId, line.itemId, text));
+  }
+
+  Future<void> _checkWithServer(
+      Services services, String scanId, String path, String supplierId, String itemId, String deviceText) async {
+    final serverClock = Stopwatch()..start();
     ScanResult? server;
     final api = services.api();
     try {
       server = await api.uploadScan(
         scanId: scanId,
         imagePath: path,
-        supplierId: po.supplierId,
-        itemId: line.itemId,
-        deviceText: text,
-        timeout: const Duration(seconds: 10),
+        supplierId: supplierId,
+        itemId: itemId,
+        deviceText: deviceText,
+        timeout: const Duration(seconds: 20),
       );
-      _uploaded = true;
     } on OfflineException {
       server = null;
     } on ApiException {
@@ -145,10 +190,12 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       api.close();
     }
 
-    if (!mounted) return;
+    // The worker may already have confirmed this carton and photographed the next one.
+    if (!mounted || _scanId != scanId || _result == null) return;
     setState(() {
-      _reading = false;
-      _result = ExpiryReading(deviceText: text, device: device, server: server, minConfidence: data.minConfidence);
+      _serverPending = false;
+      _uploaded = server != null;
+      _result = _result!.withServer(server, serverClock.elapsed);
     });
   }
 
@@ -229,7 +276,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
               ],
               if (_result != null) ...[
                 const SizedBox(height: 16),
-                _ReadingCard(reading: _result!),
+                _ReadingCard(reading: _result!, serverPending: _serverPending),
                 const SizedBox(height: 16),
                 TextField(
                   controller: _lot,
@@ -287,9 +334,31 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
 }
 
 class _ReadingCard extends StatelessWidget {
-  const _ReadingCard({required this.reading});
+  const _ReadingCard({required this.reading, required this.serverPending});
 
   final ExpiryReading reading;
+  final bool serverPending;
+
+  String _seconds(Duration d) => '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
+
+  Widget _status(ThemeData theme) {
+    final parts = <String>[
+      if (reading.phoneTime != null) 'Phone ${_seconds(reading.phoneTime!)}',
+      if (reading.serverTime != null)
+        reading.server == null ? 'Server not reached' : 'Server ${_seconds(reading.serverTime!)}',
+    ];
+    return Row(
+      children: [
+        if (serverPending) ...[
+          const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 6),
+          Text('Checking with the server…', style: theme.textTheme.bodySmall),
+          const SizedBox(width: 8),
+        ],
+        Expanded(child: Text(parts.join(' · '), style: theme.textTheme.bodySmall)),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -299,10 +368,20 @@ class _ReadingCard extends StatelessWidget {
     if (date == null) {
       return Card(
         color: Colors.orange.shade50,
-        child: const ListTile(
-          leading: Icon(Icons.help_outline, color: Colors.orange),
-          title: Text('Date not read'),
-          subtitle: Text('Retake closer to the date, in good light. If that fails, send it for the server or a supervisor to read.'),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.help_outline, color: Colors.orange),
+                title: Text(serverPending ? 'Phone could not read the date' : 'Date not read'),
+                subtitle: Text(serverPending
+                    ? 'Waiting for the server, or retake closer to the date in good light.'
+                    : 'Retake closer to the date, in good light. If that fails, send it for the server or a supervisor to read.'),
+              ),
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: _status(theme)),
+            ],
+          ),
         ),
       );
     }
@@ -318,7 +397,11 @@ class _ReadingCard extends StatelessWidget {
             Text(formatDate(date, precision: reading.precision), style: theme.textTheme.headlineMedium),
             Text(date.toString(), style: theme.textTheme.bodySmall),
             const SizedBox(height: 8),
-            Text(reading.source == 'Server' ? 'Read by the server' : 'Read by the phone (offline)', style: theme.textTheme.bodySmall),
+            Text(reading.source == 'Server' ? 'Read by the server' : 'Read by the phone', style: theme.textTheme.bodySmall),
+            _status(theme),
+            if (reading.disagree)
+              Text('The phone read ${formatDate(reading.device.expiryDate!)}: check which matches the carton.',
+                  style: TextStyle(color: Colors.orange.shade900)),
             if (reading.derived) const Text("Not printed: calculated from the manufacture date and the item's shelf life"),
             if (reading.needsAttention) ...[
               const SizedBox(height: 8),

@@ -133,4 +133,33 @@ public class ApiKeyHttpTests : IClassFixture<ApiKeyHttpTests.Factory>
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
+
+    [Fact]
+    public async Task Same_photo_uploaded_twice_at_once_is_stored_and_read_once()
+    {
+        var scanId = Guid.NewGuid().ToString();
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1 };
+
+        HttpRequestMessage Upload()
+        {
+            var form = new MultipartFormDataContent
+            {
+                { new StringContent(scanId), "scanId" },
+                { new StringContent("EXP 12/05/2027"), "deviceText" }
+            };
+            var image = new ByteArrayContent(jpeg);
+            image.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+            form.Add(image, "image", "carton.jpg");
+            return new HttpRequestMessage(HttpMethod.Post, "/api/v1/scans") { Content = form };
+        }
+
+        var client = Client(DeviceKey);
+        var responses = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.SendAsync(Upload())));
+
+        Assert.All(responses, r => Assert.True(r.IsSuccessStatusCode, $"HTTP {(int)r.StatusCode}"));
+        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Created);
+        Assert.True(responses.Single(r => r.StatusCode == HttpStatusCode.Created).Headers.Contains("Server-Timing"));
+        foreach (var r in responses)
+            Assert.Contains("\"expiryDate\":\"2027-05-12\"", await r.Content.ReadAsStringAsync());
+    }
 }
