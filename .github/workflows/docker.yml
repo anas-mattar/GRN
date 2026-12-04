@@ -34,8 +34,12 @@ jobs:
           G=http://localhost:5090/api/v1
           uuid() { cat /proc/sys/kernel/random/uuid; }
 
-          test "$(curl -s -o /dev/null -w '%{http_code}' $G/sync/bootstrap)" = 401
-          echo "No key: refused"
+          # The container is "running" a moment before the app inside listens: wait for it.
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:5090/ && break; sleep 2; done
+
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' $G/sync/bootstrap)
+          echo "No key: HTTP $CODE"
+          test "$CODE" = 401
 
           curl -sf -H "X-Api-Key: $DEVICE_KEY" $G/sync/bootstrap | jq -e '.purchaseOrders | length == 3'
 
