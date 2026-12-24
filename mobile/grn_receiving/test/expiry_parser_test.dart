@@ -189,6 +189,7 @@ void main() {
     'BEST BEFORE (DD/MM/YYYY) / PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\nO4O82O27/O5O82O26A',
     "peanut\nm&m's\nBEST BEFORE (DD/MM/YYYY)/ PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00 04082027/05082026A",
     "peanut\nm&m's\nBEFORE (DD/MM/YYYY)/PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA0O\n04082027105082026A\nFrench's",
+    "peanut\nm&ms\nFORE (DD/MM/YYYY)/PRODUCTION DATE (DD/MM/YYYY)\nLOT 632CZHUA00\n04082027105082026A\nFrench's\nTHIS\nSIDEU\nSINCE 1804\nFH1",
   ]) {
     test('headings, LOT line, compact dates: ${text.replaceAll('\n', ' | ')}', () {
       final r = ExpiryParser.parse(text, const ParseOptions(today: today, shelfLifeDays: 365));
