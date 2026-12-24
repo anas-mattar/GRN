@@ -63,6 +63,12 @@ jobs:
         working-directory: mobile/grn_receiving
     steps:
       - uses: actions/checkout@v4
+      - name: Use the newest Xcode on this Mac (the plugins need the iOS 26 SDK)
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          echo "Using $xcode"
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
